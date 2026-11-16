@@ -2280,6 +2280,9 @@ else:
     if "portal_notificacoes" not in st.session_state:
         st.session_state.portal_notificacoes = []
 
+    if "portal_aprovacoes_pendentes" not in st.session_state:
+        st.session_state.portal_aprovacoes_pendentes = []
+
     render_notificacoes_portal()
 
     # ── SIDEBAR ────────────────────────────────────────
@@ -2381,17 +2384,31 @@ else:
                 pedido
                 and status_antigo
                 and status_antigo.strip().upper() == "AGUARDANDO APROVAÇÃO"
-                and status.strip().upper() not in ["", "AGUARDANDO APROVAÇÃO"]
+                and status.strip().upper() == "PENDENTE"
+                and pedido not in st.session_state.portal_aprovacoes_pendentes
             ):
-                registrar_notificacao_portal(
-                    f"✅ Pedido {pedido} foi aprovado pelo CCO e liberado para operação.",
-                    tipo="sucesso",
-                    ttl_segundos=8,
-                )
+                st.session_state.portal_aprovacoes_pendentes.append(pedido)
 
         st.session_state.portal_cco_snapshot = snapshot_novo
 
     render_notificacoes_portal()
+
+    if st.session_state.portal_aprovacoes_pendentes:
+        st.markdown("#### 🔔 Atualização das suas coletas")
+        for pedido in list(st.session_state.portal_aprovacoes_pendentes):
+            aviso_col, acao_col = st.columns([5, 1])
+            with aviso_col:
+                st.success(
+                    f"✅ A coleta do pedido **{pedido}** foi aprovada e está liberada para operação."
+                )
+            with acao_col:
+                if st.button(
+                    "Dispensar",
+                    key=f"dispensar_aprovacao_{pedido}",
+                    use_container_width=True,
+                ):
+                    st.session_state.portal_aprovacoes_pendentes.remove(pedido)
+                    st.rerun()
 
     if df_cliente.empty:
         st.info("Aguardando novas informações do Torre de Controle na base de dados...")
@@ -2949,9 +2966,9 @@ Pedidos movimentados hoje
         # ABA 2 · AUTOATENDIMENTO DE COLETA
         # ===================================================
         with tab_solicitar:
-            st.markdown("### ➕ Nova Solicitação de Coleta")
+            st.markdown("### ➕ Peça uma nova coleta")
             st.caption(
-                "Escolha o ponto de coleta e a data desejada. Solicitações após as 10:00 são automaticamente agendadas para o próximo dia útil."
+                "Preencha os dados abaixo e confira o resumo antes de enviar. Solicitações após as 10:00 são automaticamente agendadas para o próximo dia útil."
             )
 
             df_locais = carregar_base_locais()
@@ -2981,64 +2998,57 @@ Pedidos movimentados hoje
                             unsafe_allow_html=True,
                         )
 
-                        with st.form("form_nova_coleta", clear_on_submit=True):
-                            lista_labs = sorted(df_cli_locais['LABORATORIO'].unique().tolist())
-                            col_lab, col_data = st.columns([1.5, 1])
+                        st.markdown("#### 1. Escolha o local e a data")
+                        lista_labs = sorted(df_cli_locais['LABORATORIO'].unique().tolist())
+                        col_lab, col_data = st.columns([1.5, 1])
 
-                            with col_lab:
-                                lab_sel = st.selectbox(
-                                    "📍 Ponto de Coleta",
-                                    ["Selecione..."] + lista_labs,
-                                    help="Selecione o laboratório ou ponto de coleta cadastrado para o tomador atual."
-                                )
-
-                            agora_sp = datetime.now(FUSO_BR)
-                            data_minima = agora_sp.date() + timedelta(days=1)
-                            while data_minima.weekday() >= 5:
-                                data_minima += timedelta(days=1)
-
-                            with col_data:
-                                data_coleta = st.date_input(
-                                    "📅 Data Desejada",
-                                    min_value=data_minima,
-                                    value=data_minima,
-                                    format="DD/MM/YYYY",
-                                    help="A coleta será agendada em dia útil. Fins de semana são bloqueados."
-                                )
-
-                            if lab_sel != "Selecione...":
-                                local_data = df_cli_locais[df_cli_locais['LABORATORIO'] == lab_sel].iloc[0]
-                                end_fmt = f"{local_data.get('ENDERECO','')}, {local_data.get('NUMERO','')} — {local_data.get('BAIRRO','')}"
-                                cid_fmt = f"{local_data.get('CIDADE','')}/{local_data.get('UF','')} | CEP: {local_data.get('CEP','')}"
-                                st.markdown(
-                                    f"""
-                                    <div style="background:#f0f9ff;border:1px solid #93c5fd;border-left:5px solid #2563eb; border-radius:12px; padding:12px 14px; margin:10px 0 16px;">
-                                        <div style="font-size:11px; letter-spacing:0.08em; color:#475569; font-weight:700; text-transform:uppercase;">
-                                            Destino confirmado
-                                        </div>
-                                        <div style="margin-top:6px; color:#0f172a; font-size:13px; line-height:1.5;">
-                                            <b>{end_fmt}</b><br>
-                                            {cid_fmt}
-                                        </div>
-                                    </div>
-                                    """,
-                                    unsafe_allow_html=True,
-                                )
-
-                            st.markdown("#### Resumo da solicitação")
-                            resumo_col_1, resumo_col_2 = st.columns(2)
-                            with resumo_col_1:
-                                st.write(f"**Ponto:** {lab_sel if lab_sel != 'Selecione...' else 'Aguardando seleção'}")
-                            with resumo_col_2:
-                                st.write(f"**Data:** {data_coleta.strftime('%d/%m/%Y')}")
-
-                            obs = st.text_area(
-                                "📝 Observações / Instruções",
-                                placeholder="Ex: Procurar por Fulano, coletar na recepção, horário preferencial...",
-                                height=100,
-                                help="Campo opcional para instruções específicas da coleta."
+                        with col_lab:
+                            lab_sel = st.selectbox(
+                                "📍 Ponto de Coleta",
+                                ["Selecione..."] + lista_labs,
+                                help="Selecione o laboratório ou ponto de coleta cadastrado para o tomador atual."
                             )
 
+                        agora_sp = datetime.now(FUSO_BR)
+                        data_minima = agora_sp.date() + timedelta(days=1)
+                        while data_minima.weekday() >= 5:
+                            data_minima += timedelta(days=1)
+
+                        with col_data:
+                            data_coleta = st.date_input(
+                                "📅 Data Desejada",
+                                min_value=data_minima,
+                                value=data_minima,
+                                format="DD/MM/YYYY",
+                                help="A coleta será agendada em dia útil. Fins de semana são bloqueados."
+                            )
+
+                        local_data = None
+                        if lab_sel != "Selecione...":
+                            local_data = df_cli_locais[df_cli_locais['LABORATORIO'] == lab_sel].iloc[0]
+                            end_fmt = f"{local_data.get('ENDERECO','')}, {local_data.get('NUMERO','')} — {local_data.get('BAIRRO','')}"
+                            cid_fmt = f"{local_data.get('CIDADE','')}/{local_data.get('UF','')} | CEP: {local_data.get('CEP','')}"
+                            st.info(f"📍 **Endereço do ponto:** {end_fmt} · {cid_fmt}")
+
+                        st.markdown("#### 2. Instruções para a coleta (opcional)")
+                        obs = st.text_area(
+                            "Observações",
+                            placeholder="Ex.: procurar a Ana na recepção, usar a entrada lateral ou ligar ao chegar.",
+                            height=90,
+                            help="Informe detalhes que ajudem o motorista a encontrar o local ou realizar a coleta."
+                        )
+
+                        st.markdown("#### Confira os dados do pedido")
+                        resumo_col_1, resumo_col_2 = st.columns(2)
+                        with resumo_col_1:
+                            st.metric(
+                                "Ponto de coleta",
+                                lab_sel if lab_sel != "Selecione..." else "Selecione um ponto"
+                            )
+                        with resumo_col_2:
+                            st.metric("Data desejada", data_coleta.strftime('%d/%m/%Y'))
+
+                        with st.form("form_nova_coleta_enviar"):
                             if st.form_submit_button("🚀 Enviar Solicitação", type="primary", use_container_width=True):
                                 if lab_sel == "Selecione...":
                                     st.error("⚠️ Selecione um ponto de coleta válido antes de continuar.")
