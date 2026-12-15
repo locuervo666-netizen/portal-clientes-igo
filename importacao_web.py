@@ -840,6 +840,26 @@ CSS_DASHBOARD = """
     }
 
     @media (max-width: 768px) {
+        div.st-key-of_header {
+            align-items: flex-start;
+            flex-direction: column;
+            padding: 16px;
+        }
+        div.st-key-of_header div[data-testid="stColumn"]:last-child {
+            width: 100%;
+            min-width: 0;
+            text-align: left;
+        }
+        div.st-key-of_stepper {
+            padding: 12px;
+        }
+        div.st-key-of_operation_summary div[data-testid="stColumn"] {
+            min-height: 64px;
+            padding: 10px;
+        }
+        div.st-key-of_operation_summary strong {
+            font-size: 15px;
+        }
         .block-container {
             padding: 0.85rem 0.75rem 1rem !important;
             max-width: 100% !important;
@@ -1272,6 +1292,7 @@ CLIENTES_AUTORIZADOS = sorted(["CAEP",
                             "BRASILIENSE",
                             "SOUZA CRUZ",
                             "HEXALIFE",
+                            "SOLUTTIO",
                             "ECOLYZER",
                             "EDNA JAGUARIBE"])
 
@@ -1767,44 +1788,193 @@ def normalizar_cidade_operacao(cidade, df_rotas=None):
     return cidade_norm
 
 
+def cliente_usa_afericao_temperatura(tomador):
+    chave = re.sub(r"[^A-Z0-9]", "", str(tomador or "").upper())
+    return "SOLUTTIO" in chave
+
+
+def garantir_colunas_aba(aba, colunas):
+    cabecalhos = aba.row_values(1)
+    if not cabecalhos:
+        raise ValueError(f"A aba {aba.title} não possui cabeçalho.")
+
+    novas_colunas = [coluna for coluna in colunas if coluna not in cabecalhos]
+    if novas_colunas:
+        cabecalhos.extend(novas_colunas)
+        if len(cabecalhos) > aba.col_count:
+            aba.add_cols(len(cabecalhos) - aba.col_count)
+        aba.update("A1", [cabecalhos])
+    return cabecalhos
+
+
+def garantir_esquema_temperaturas_appsheet():
+    aba_tarefas = planilha_db.worksheet("App_Tarefas")
+    return garantir_colunas_aba(
+        aba_tarefas,
+        [
+            "CONDICAO_TRANSPORTE",
+            "TEMP_MINIMA",
+            "TEMP_MAXIMA",
+            "TEMPERATURA_COLETA",
+            "TEMPERATURA_ENTREGA",
+        ],
+    )
+
+
 def despachar_para_appsheet(lista_pedidos_dicts):
     if planilha_db is None or not lista_pedidos_dicts:
         return False
     try:
         aba = planilha_db.worksheet("App_Tarefas")
+        cabecalhos = garantir_esquema_temperaturas_appsheet()
         linhas = []
         for p in lista_pedidos_dicts:
             mot_raw = str(p.get('MOTORISTA', p.get('AGENTE_RAW', '')))
             mot_app = mot_raw.split('|')[0].strip()
-            linhas.append(
-                [
-                    str(
-                        uuid.uuid4())[
-                        :8].upper(), str(
-                        p.get(
-                            'PEDIDO', '')), mot_app, "PENDENTE", str(
-                            p.get(
-                                'ENDERECO', '')), str(
-                                    p.get(
-                                        'NUMERO', '')), str(
-                                            p.get(
-                                                'BAIRRO', '')), str(
-                                                    p.get(
-                                                        'CIDADE', '')), str(
-                                                            p.get(
-                                                                'CEP', '')), "", str(
-                                                                    p.get(
-                                                                        'OBSERVACOES', '')), str(
-                                                                            p.get(
-                                                                                'LABORATORIO', '')), str(
-                                                                                    p.get(
-                                                                                        'TOMADOR', '')), str(
-                                                                                            p.get(
-                                                                                                'QR_CODE', '')), "", str(
-                                                                                                    p.get(
-                                                                                                        'ROMANEIO', '')), "", ""])
+            linha = [
+                str(uuid.uuid4())[:8].upper(),
+                str(p.get('PEDIDO', '')),
+                mot_app,
+                "PENDENTE",
+                str(p.get('ENDERECO', '')),
+                str(p.get('NUMERO', '')),
+                str(p.get('BAIRRO', '')),
+                str(p.get('CIDADE', '')),
+                str(p.get('CEP', '')),
+                "",
+                str(p.get('OBSERVACOES', '')),
+                str(p.get('LABORATORIO', '')),
+                str(p.get('TOMADOR', '')),
+                str(p.get('QR_CODE', '')),
+                "",
+                str(p.get('ROMANEIO', '')),
+                "",
+                "",
+            ]
+            linha.extend([""] * max(0, len(cabecalhos) - len(linha)))
+            if cliente_usa_afericao_temperatura(p.get("TOMADOR", "")):
+                for coluna, chave in (
+                    ("CONDICAO_TRANSPORTE", "CONDICAO_TRANSPORTE"),
+                    ("TEMP_MINIMA", "TEMP_MINIMA"),
+                    ("TEMP_MAXIMA", "TEMP_MAXIMA"),
+                ):
+                    if coluna in cabecalhos:
+                        linha[cabecalhos.index(coluna)] = str(p.get(chave, ""))
+            linhas.append(linha)
         aba.append_rows(linhas, value_input_option='USER_ENTERED')
         return True
+    except Exception as e:
+        st.error(f"🚨 ERRO APPSHEET: {e}")
+        return False
+
+
+def tarefas_individuais_romaneio(volumes, motorista, romaneio, endereco, cidade=None):
+    tarefas = []
+    for volume in volumes:
+        pedido = str(volume.get("PEDIDO", "")).strip()
+        if not pedido:
+            continue
+
+        def valor(coluna, padrao=""):
+            valor_coluna = str(volume.get(coluna, padrao) or "").strip()
+            return "" if valor_coluna.upper() in {"NAN", "NONE", "<NA>"} else valor_coluna
+
+        tarefas.append({
+            "PEDIDO": pedido,
+            "MOTORISTA": motorista,
+            "STATUS": "PENDENTE",
+            "ENDERECO": endereco,
+            "NUMERO": "1 V",
+            "BAIRRO": valor("TOMADOR"),
+            "CIDADE": cidade or valor("CIDADE"),
+            "CEP": "---",
+            "LABORATORIO": valor("LABORATORIO") or f"Pedido {pedido}",
+            "TOMADOR": valor("TOMADOR"),
+            "ROMANEIO": romaneio,
+            "CONDICAO_TRANSPORTE": valor("CONDICAO_TRANSPORTE"),
+            "TEMP_MINIMA": valor("TEMP_MINIMA"),
+            "TEMP_MAXIMA": valor("TEMP_MAXIMA"),
+        })
+    return tarefas
+
+
+def atualizar_tarefas_individuais_appsheet(lista_pedidos_dicts):
+    if planilha_db is None or not lista_pedidos_dicts:
+        return False
+    try:
+        aba = planilha_db.worksheet("App_Tarefas")
+        cabecalhos = garantir_esquema_temperaturas_appsheet()
+        dados = aba.get_all_values()
+        cab_map = {
+            str(coluna).strip().upper().replace(" ", "").replace("?", ""): indice
+            for indice, coluna in enumerate(cabecalhos)
+        }
+        idx_pedido = cab_map.get("PEDIDO")
+        if idx_pedido is None:
+            raise ValueError("A coluna PEDIDO não existe em App_Tarefas.")
+
+        ultima_linha_por_pedido = {}
+        for numero_linha, linha in enumerate(dados[1:], start=2):
+            pedido_existente = (
+                str(linha[idx_pedido]).strip()
+                if idx_pedido < len(linha)
+                else ""
+            )
+            if pedido_existente:
+                ultima_linha_por_pedido[pedido_existente] = numero_linha
+
+        atualizacoes = []
+        novos_pedidos = []
+        for pedido_dict in lista_pedidos_dicts:
+            pedido = str(pedido_dict.get("PEDIDO", "")).strip()
+            if not pedido:
+                continue
+
+            motorista = str(
+                pedido_dict.get("MOTORISTA", pedido_dict.get("AGENTE_RAW", ""))
+            ).split("|")[0].strip()
+            valores = {
+                "PEDIDO": pedido,
+                "STATUS": "PENDENTE",
+                "ENDERECO": pedido_dict.get("ENDERECO", ""),
+                "NUMERO": pedido_dict.get("NUMERO", ""),
+                "BAIRRO": pedido_dict.get("BAIRRO", ""),
+                "CIDADE": pedido_dict.get("CIDADE", ""),
+                "CEP": pedido_dict.get("CEP", ""),
+                "LABORATORIO": pedido_dict.get("LABORATORIO", ""),
+                "TOMADOR": pedido_dict.get("TOMADOR", ""),
+                "ROMANEIO": pedido_dict.get("ROMANEIO", ""),
+                "CONDICAO_TRANSPORTE": pedido_dict.get("CONDICAO_TRANSPORTE", ""),
+                "TEMP_MINIMA": pedido_dict.get("TEMP_MINIMA", ""),
+                "TEMP_MAXIMA": pedido_dict.get("TEMP_MAXIMA", ""),
+            }
+            if "MOTORISTA" in cab_map:
+                valores["MOTORISTA"] = motorista
+            elif "AGENTERAW" in cab_map:
+                valores["AGENTE_RAW"] = motorista
+
+            numero_linha = ultima_linha_por_pedido.get(pedido)
+            if numero_linha is None:
+                novos_pedidos.append(pedido_dict)
+                continue
+
+            for coluna, valor in valores.items():
+                coluna_norm = coluna.strip().upper().replace(" ", "").replace("?", "")
+                indice_coluna = cab_map.get(coluna_norm)
+                if indice_coluna is None:
+                    continue
+                if coluna in {"CONDICAO_TRANSPORTE", "TEMP_MINIMA", "TEMP_MAXIMA"} and not str(valor or "").strip():
+                    continue
+                atualizacoes.append({
+                    "range": gspread.utils.rowcol_to_a1(numero_linha, indice_coluna + 1),
+                    "values": [[str(valor or "")]],
+                })
+
+        if atualizacoes:
+            aba.batch_update(atualizacoes, value_input_option="USER_ENTERED")
+        if novos_pedidos and not despachar_para_appsheet(novos_pedidos):
+            raise RuntimeError("Não foi possível criar todas as tarefas individuais no AppSheet.")
+        return bool(atualizacoes or novos_pedidos)
     except Exception as e:
         st.error(f"🚨 ERRO APPSHEET: {e}")
         return False
@@ -4893,6 +5063,304 @@ elif menu == "💰 Faturamento":
     # =========================================================================
     st.markdown("""
         <style>
+        .of-header,
+        .of-stepper,
+        .of-operation-summary {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        div.st-key-of_header,
+        div.st-key-of_stepper,
+        div.st-key-of_operation_summary {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        .of-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 24px;
+            margin: 0 0 12px;
+            padding: 18px 20px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.10);
+        }
+        .of-header-copy {
+            min-width: 0;
+        }
+        .of-header-eyebrow {
+            margin: 0 0 4px;
+            color: #93c5fd;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.7px;
+            text-transform: uppercase;
+        }
+        .of-header-title {
+            margin: 0;
+            color: #ffffff;
+            font-size: 22px;
+            font-weight: 800;
+            line-height: 1.2;
+        }
+        .of-header-description {
+            max-width: 650px;
+            margin: 5px 0 0;
+            color: #cbd5e1;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        .of-header-status {
+            flex: 0 0 auto;
+            min-width: 170px;
+            padding: 10px 12px;
+            border: 1px solid rgba(147, 197, 253, 0.35);
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.45);
+            text-align: right;
+        }
+        .of-header-status-label {
+            color: #93c5fd;
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+        }
+        .of-header-status-value {
+            color: #ffffff;
+            font-size: 20px;
+            font-weight: 900;
+            line-height: 1.2;
+        }
+        .of-header-status-detail {
+            color: #cbd5e1;
+            font-size: 10px;
+            margin-top: 3px;
+        }
+        .of-stepper {
+            margin: 0 0 16px;
+            padding: 14px 16px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+        }
+        .of-stepper-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 12px;
+            color: #334155;
+            font-size: 12px;
+            font-weight: 800;
+        }
+        .of-stepper-count {
+            color: #64748b;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .of-stepper-track {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .of-step {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 800;
+            white-space: nowrap;
+        }
+        .of-step-dot {
+            width: 30px;
+            height: 30px;
+            flex: 0 0 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #cbd5e1;
+            border-radius: 50%;
+            background: #f8fafc;
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 900;
+        }
+        div.st-key-of_operation_summary div[data-testid="stColumn"]:last-child strong {
+            color: #1d4ed8;
+        }
+        .of-step-line {
+            height: 2px;
+            flex: 1 1 auto;
+            background: #dbe3ef;
+        }
+        .of-step-current {
+            color: #1d4ed8;
+        }
+        .of-step-current .of-step-dot {
+            border-color: #2563eb;
+            background: #eff6ff;
+            color: #1d4ed8;
+            box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.10);
+        }
+        .of-step-complete {
+            color: #0f766e;
+        }
+        .of-step-complete .of-step-dot {
+            border-color: #0f766e;
+            background: #0f766e;
+            color: #ffffff;
+        }
+        .of-step-complete + .of-step-line {
+            background: #99f6e4;
+        }
+        .of-operation-summary {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 10px;
+            margin: 0 0 16px;
+        }
+        .of-operation-card {
+            padding: 12px 14px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        }
+        .of-operation-label {
+            color: #64748b;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.35px;
+            text-transform: uppercase;
+        }
+        .of-operation-value {
+            margin-top: 4px;
+            color: #0f172a;
+            font-size: 16px;
+            font-weight: 900;
+            line-height: 1.2;
+        }
+        .of-operation-value.alert {
+            color: #b45309;
+        }
+        div.st-key-of_header {
+            display: flex;
+            align-items: center;
+            margin: 0 0 12px;
+            padding: 18px 20px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.10);
+        }
+        div.st-key-of_header h3,
+        div.st-key-of_header p {
+            margin: 0;
+        }
+        div.st-key-of_header div[data-testid="stColumn"]:first-child {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            min-width: 0;
+        }
+        div.st-key-of_header h3 {
+            color: #ffffff;
+            font-size: 22px;
+            font-weight: 800;
+            line-height: 1.2;
+        }
+        div.st-key-of_header p {
+            color: #cbd5e1;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        div.st-key-of_header div[data-testid="stColumn"]:first-child p:first-of-type {
+            margin-bottom: 4px;
+            color: #93c5fd;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.7px;
+            text-transform: uppercase;
+        }
+        div.st-key-of_header div[data-testid="stColumn"]:last-child {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            min-width: 170px;
+            padding: 10px 12px;
+            border: 1px solid rgba(147, 197, 253, 0.35);
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.45);
+            text-align: right;
+        }
+        div.st-key-of_header div[data-testid="stColumn"]:last-child p {
+            color: #93c5fd;
+            font-size: 10px;
+            font-weight: 800;
+        }
+        div.st-key-of_header div[data-testid="stColumn"]:last-child h3 {
+            margin: 2px 0;
+            font-size: 20px;
+        }
+        div.st-key-of_header div[data-testid="stColumn"]:last-child p:last-child {
+            color: #cbd5e1;
+            font-size: 10px;
+            font-weight: 500;
+        }
+        div.st-key-of_stepper {
+            margin: 0 0 16px;
+            padding: 14px 16px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+        }
+        div.st-key-of_stepper p {
+            margin: 0;
+            color: #334155;
+            font-size: 12px;
+            font-weight: 800;
+        }
+        div.st-key-of_stepper div[data-testid="stColumn"] {
+            display: flex;
+            align-items: center;
+            min-width: 0;
+        }
+        div.st-key-of_stepper div[data-testid="stColumn"]:nth-child(2) {
+            justify-content: flex-end;
+        }
+        div.st-key-of_operation_summary {
+            margin: 0 0 16px;
+        }
+        div.st-key-of_operation_summary div[data-testid="stColumn"] {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            min-height: 68px;
+            padding: 12px 14px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        }
+        div.st-key-of_operation_summary p {
+            margin: 0;
+            color: #64748b;
+            font-size: 10px;
+            font-weight: 800;
+            text-transform: uppercase;
+        }
+        div.st-key-of_operation_summary strong {
+            display: block;
+            margin-top: 4px;
+            color: #0f172a;
+            font-size: 16px;
+            font-weight: 900;
+        }
         div[data-baseweb="tab-list"] {
             gap: 14px;
             margin-bottom: 16px;
@@ -6222,6 +6690,13 @@ elif menu == "📝 Pedido Manual":
                 ["Selecione..."] + CLIENTES_AUTORIZADOS)
             m_data = col2.date_input(
                 "Data *", format="DD/MM/YYYY", value=hoje_br)
+            m_condicao_transporte = ""
+            if cliente_usa_afericao_temperatura(m_tomador):
+                m_condicao_transporte = st.selectbox(
+                    "Condição de transporte *",
+                    ["Selecione...", "Ambiente", "Refrigerado", "Congelado"],
+                    key="m_condicao_transporte",
+                )
             m_lab = st.text_input("Ponto de Coleta *")
             m_cnpj = st.text_input("CNPJ / Documento (Opcional)")
 
@@ -6248,9 +6723,20 @@ elif menu == "📝 Pedido Manual":
                 "🚀 Injetar na Base",
                 type="primary",
                     use_container_width=True):
-                if m_tomador == "Selecione..." or not m_cid or not m_lab or not m_rua or not m_bai or not m_numero:
+                if (
+                    m_tomador == "Selecione..."
+                    or not m_cid
+                    or not m_lab
+                    or not m_rua
+                    or not m_bai
+                    or not m_numero
+                    or (
+                        cliente_usa_afericao_temperatura(m_tomador)
+                        and m_condicao_transporte == "Selecione..."
+                    )
+                ):
                     st.error(
-                        "⚠️ Preencha todos os campos obrigatórios (inclusive o Número)!")
+                        "⚠️ Preencha todos os campos obrigatórios, incluindo a condição de transporte e o Número!")
                 else:
                     with st.spinner("Injetando pedido no sistema..."):
                         lab_limpo = padronizar_texto(m_lab)
@@ -6278,6 +6764,14 @@ elif menu == "📝 Pedido Manual":
                         try:
                             aba_m_manual = planilha_db.worksheet(
                                 "Memoria_Sistema")
+                            cabecalhos_memoria = (
+                                garantir_colunas_aba(
+                                    aba_m_manual,
+                                    ["CONDICAO_TRANSPORTE", "TEMP_MINIMA", "TEMP_MAXIMA"],
+                                )
+                                if cliente_usa_afericao_temperatura(m_tomador)
+                                else aba_m_manual.row_values(1)
+                            )
                             dados_nuvem = aba_m_manual.get_all_values()
                             df_nuvem_local = pd.DataFrame(dados_nuvem[1:], columns=dados_nuvem[0]) if len(
                                 dados_nuvem) > 1 else pd.DataFrame()
@@ -6307,13 +6801,16 @@ elif menu == "📝 Pedido Manual":
                                 'FOTO': "",
                                 'ROMANEIO': "",
                                 'ZAP_ENVIADO': "",
-                                'FATURA': ""}
+                                'FATURA': "",
+                                'CONDICAO_TRANSPORTE': m_condicao_transporte,
+                                'TEMP_MINIMA': '',
+                                'TEMP_MAXIMA': ''}
 
                             if not df_nuvem_local.empty:
-                                nova_linha = []
-                                for col in df_nuvem_local.columns:
-                                    nova_linha.append(
-                                        novo_ped_dict.get(col, ""))
+                                nova_linha = [
+                                    novo_ped_dict.get(col, "")
+                                    for col in cabecalhos_memoria
+                                ]
                                 aba_m_manual.append_row(
                                     nova_linha, value_input_option='USER_ENTERED')
                             else:
@@ -6582,23 +7079,27 @@ elif menu == "📥 Importações":
     )
 
     st.markdown(
-        """
-        <div style="display: flex; align-items: center; gap: 15px; margin-bottom: 24px;">
-            <div style="background-color: #EFF6FF; padding: 12px 15px; border-radius: 12px; border: 1px solid #BFDBFE; box-shadow: 0 2px 4px rgba(0,0,0,0.05);">
-                <span style="font-size: 26px;">➕</span>
-            </div>
-            <div>
-                <h3 style="margin: 0; color: #1E293B; font-weight: 800;">Central de Importação de Lotes (Oficial)</h3>
-                <p style="margin: 0; color: #64748B; font-size: 13px;">Entrada oficial, carrinho cumulativo, gestão de pedidos fixos e central de envio na mesma linha visual do sandbox.</p>
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True)
+        '<div class="of-header-final">'
+        '<div class="of-header-final-copy">'
+        '<div class="of-header-final-eyebrow">Central de Importação</div>'
+        '<div class="of-header-final-title">Importação Oficial de Pedidos</div>'
+        '<div class="of-header-final-description">Prepare os pedidos, confira os dados e envie as rotas para os motoristas.</div>'
+        '</div>'
+        '<div class="of-header-final-status">'
+        '<div class="of-header-final-status-label">Área oficial</div>'
+        '<div class="of-header-final-status-value">Base ativa</div>'
+        '<div class="of-header-final-status-detail">Pedidos enviados para a GRID</div>'
+        '</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
 
     if "df_preview_oficial" not in st.session_state:
         st.session_state.df_preview_oficial = pd.DataFrame()
     if "df_carrinho_oficial" not in st.session_state:
         st.session_state.df_carrinho_oficial = pd.DataFrame()
+    if "of_pedidos_injetados" not in st.session_state:
+        st.session_state.of_pedidos_injetados = []
     if "contador_fixos_oficial" not in st.session_state:
         st.session_state.contador_fixos_oficial = None
 
@@ -6631,6 +7132,297 @@ elif menu == "📥 Importações":
     st.markdown(
         """
         <style>
+        .of-header-final {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 24px;
+            margin: 0 0 12px;
+            padding: 18px 20px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.10);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        .of-header-final-copy { min-width: 0; }
+        .of-header-final-eyebrow {
+            margin-bottom: 4px;
+            color: #93c5fd;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.7px;
+            text-transform: uppercase;
+        }
+        .of-header-final-title {
+            color: #ffffff;
+            font-size: 22px;
+            font-weight: 800;
+            line-height: 1.2;
+        }
+        .of-header-final-description {
+            margin-top: 5px;
+            color: #cbd5e1;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        .of-header-final-status {
+            min-width: 170px;
+            padding: 10px 12px;
+            border: 1px solid rgba(147, 197, 253, 0.35);
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.45);
+            text-align: right;
+        }
+        .of-header-final-status-label {
+            color: #93c5fd;
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+        }
+        .of-header-final-status-value {
+            margin: 2px 0;
+            color: #ffffff;
+            font-size: 20px;
+            font-weight: 900;
+            line-height: 1.2;
+        }
+        .of-header-final-status-detail {
+            color: #cbd5e1;
+            font-size: 10px;
+        }
+        .of-stepper-final {
+            margin: 0 0 16px;
+            padding: 14px 16px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        .of-stepper-final-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 12px;
+            color: #334155;
+            font-size: 12px;
+            font-weight: 800;
+        }
+        .of-stepper-final-heading > div:last-child {
+            color: #64748b;
+            font-size: 11px;
+        }
+        .of-stepper-final-track {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .of-stepper-final .of-step {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 800;
+            white-space: nowrap;
+        }
+        .of-stepper-final .of-step-dot {
+            width: 30px;
+            height: 30px;
+            flex: 0 0 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #cbd5e1;
+            border-radius: 50%;
+            background: #f8fafc;
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 900;
+        }
+        .of-stepper-final .of-step-line {
+            height: 2px;
+            flex: 1 1 auto;
+            background: #dbe3ef;
+        }
+        .of-stepper-final .of-step-current { color: #1d4ed8; }
+        .of-stepper-final .of-step-current .of-step-dot {
+            border-color: #2563eb;
+            background: #eff6ff;
+            color: #1d4ed8;
+            box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.10);
+        }
+        .of-stepper-final .of-step-complete { color: #0f766e; }
+        .of-stepper-final .of-step-complete .of-step-dot {
+            border-color: #0f766e;
+            background: #0f766e;
+            color: #ffffff;
+        }
+        .of-stepper-final .of-step-complete + .of-step-line {
+            background: #99f6e4;
+        }
+        .of-summary-final {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 10px;
+            margin: 0 0 16px;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        .of-summary-final-card {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            min-height: 68px;
+            padding: 12px 14px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        }
+        .of-summary-final-label {
+            color: #64748b;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.35px;
+            text-transform: uppercase;
+        }
+        .of-summary-final-value {
+            margin-top: 4px;
+            color: #0f172a;
+            font-size: 16px;
+            font-weight: 900;
+            line-height: 1.2;
+        }
+        .of-summary-final-value.alert { color: #b45309; }
+        .of-summary-final-value.current { color: #1d4ed8; }
+        div.st-key-of_header,
+        div.st-key-of_stepper,
+        div.st-key-of_operation_summary {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        div.st-key-of_header {
+            margin: 0 0 12px;
+            padding: 18px 20px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.10);
+        }
+        div.st-key-of_header h3,
+        div.st-key-of_header p {
+            margin: 0;
+        }
+        div.st-key-of_header h3 {
+            color: #ffffff;
+            font-size: 22px;
+            font-weight: 800;
+            line-height: 1.2;
+        }
+        div.st-key-of_header p {
+            color: #cbd5e1;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        div.st-key-of_header div[data-testid="stColumn"]:last-child {
+            padding: 10px 12px;
+            border: 1px solid rgba(147, 197, 253, 0.35);
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.45);
+            text-align: right;
+        }
+        div.st-key-of_header div[data-testid="stColumn"]:last-child p {
+            color: #93c5fd;
+            font-size: 10px;
+            font-weight: 800;
+        }
+        div.st-key-of_stepper {
+            margin: 0 0 16px;
+            padding: 14px 16px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+        }
+        div.st-key-of_stepper p {
+            margin: 0;
+            color: #334155;
+            font-size: 12px;
+            font-weight: 800;
+        }
+        div.st-key-of_stepper .of-step {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 800;
+            white-space: nowrap;
+        }
+        div.st-key-of_stepper .of-step-dot {
+            width: 30px;
+            height: 30px;
+            flex: 0 0 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #cbd5e1;
+            border-radius: 50%;
+            background: #f8fafc;
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 900;
+        }
+        div.st-key-of_stepper .of-step-line {
+            height: 2px;
+            margin-top: 14px;
+            background: #dbe3ef;
+        }
+        div.st-key-of_stepper .of-step-current {
+            color: #1d4ed8;
+        }
+        div.st-key-of_stepper .of-step-current .of-step-dot {
+            border-color: #2563eb;
+            background: #eff6ff;
+            color: #1d4ed8;
+            box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.10);
+        }
+        div.st-key-of_stepper .of-step-complete {
+            color: #0f766e;
+        }
+        div.st-key-of_stepper .of-step-complete .of-step-dot {
+            border-color: #0f766e;
+            background: #0f766e;
+            color: #ffffff;
+        }
+        div.st-key-of_operation_summary {
+            margin: 0 0 16px;
+        }
+        div.st-key-of_operation_summary div[data-testid="stColumn"] {
+            padding: 12px 14px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        }
+        div.st-key-of_operation_summary p {
+            margin: 0;
+            color: #64748b;
+            font-size: 10px;
+            font-weight: 800;
+            text-transform: uppercase;
+        }
+        div.st-key-of_operation_summary strong {
+            display: block;
+            margin-top: 4px;
+            color: #0f172a;
+            font-size: 16px;
+            font-weight: 900;
+        }
         div[data-baseweb="tab-list"] {
             gap: 14px;
             margin-bottom: 16px;
@@ -6771,6 +7563,121 @@ elif menu == "📥 Importações":
             line-height: 1.4;
             margin-top: 4px;
         }
+        div[data-testid="stHorizontalBlock"]:has(.of-card) {
+            align-items: stretch;
+            gap: 12px;
+            margin-bottom: 8px;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.of-card) div[data-testid="stColumn"] {
+            display: flex;
+            flex-direction: column;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.of-card) div[data-testid="stColumn"] > div.stButton {
+            margin-top: auto;
+            padding-top: 8px;
+        }
+        div[data-testid="stHorizontalBlock"]:has(.of-card) div.stButton > button {
+            min-height: 44px;
+            margin-bottom: 0;
+        }
+        div.st-key-of_cart_summary_clean {
+            margin: 0 0 16px;
+            padding: 16px 18px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        div.st-key-of_cart_summary_clean div[data-testid="stHorizontalBlock"] {
+            align-items: stretch;
+            gap: 14px;
+        }
+        div.st-key-of_cart_summary_clean div[data-testid="stColumn"] {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            min-width: 0;
+        }
+        div.st-key-of_cart_summary_clean div[data-testid="stColumn"]:nth-child(2) {
+            padding: 0 16px;
+            border-right: 1px solid #dbe3ef;
+            border-left: 1px solid #dbe3ef;
+        }
+        div.st-key-of_cart_summary_clean .of-card {
+            min-height: 104px;
+            border: 0;
+            background: transparent;
+            box-shadow: none;
+        }
+        div.st-key-of_cart_summary_clean .of-card-title {
+            color: #64748b;
+            font-size: 10px;
+            letter-spacing: 0.6px;
+        }
+        div.st-key-of_cart_summary_clean .of-card-subtitle {
+            color: #334155;
+            font-size: 13px;
+            font-weight: 700;
+        }
+        div.st-key-of_cart_summary_clean div[data-testid="stColumn"]:last-child div.stButton {
+            width: 100%;
+        }
+        div.st-key-of_cart_summary_clean div[data-testid="stColumn"]:last-child div.stButton > button {
+            min-height: 44px;
+            border-color: #93c5fd !important;
+            background: linear-gradient(180deg, #eff6ff 0%, #dbeafe 100%) !important;
+            color: #0f172a !important;
+            box-shadow: 0 4px 10px rgba(37, 99, 235, 0.10) !important;
+        }
+        .of-confirmation-card {
+            margin-bottom: 14px;
+            padding: 18px 20px;
+            border: 1px solid #fca5a5;
+            border-radius: 12px;
+            background: #fef2f2;
+            box-shadow: 0 2px 8px rgba(185, 28, 28, 0.06);
+        }
+        .of-confirmation-summary {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            margin-top: 14px;
+        }
+        .of-confirmation-summary > div {
+            padding: 9px 10px;
+            border: 1px solid #fecaca;
+            border-radius: 8px;
+            background: rgba(255, 255, 255, 0.72);
+            color: #7f1d1d;
+            font-size: 11px;
+            font-weight: 700;
+            text-align: center;
+        }
+        .of-confirmation-summary strong {
+            display: block;
+            margin-top: 2px;
+            color: #991b1b;
+            font-size: 16px;
+            font-weight: 900;
+        }
+        .of-confirmation-card h4 {
+            margin: 0;
+            color: #991b1b;
+            font-size: 15px;
+            font-weight: 900;
+        }
+        .of-confirmation-card p {
+            margin: 6px 0 0;
+            color: #7f1d1d;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        @media (max-width: 768px) {
+        }
+        div[data-testid="stHorizontalBlock"]:has(.of-confirmation-card) div.stButton > button {
+            min-height: 44px;
+        }
         .of-terminal {
             background: linear-gradient(135deg, #0F172A 0%, #334155 100%);
             color: white;
@@ -6785,13 +7692,219 @@ elif menu == "📥 Importações":
             top: 84px;
             z-index: 5;
         }
+        @media (max-width: 768px) {
+            .of-header-final {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 12px;
+                padding: 16px;
+            }
+            .of-header-final-title {
+                font-size: 20px;
+            }
+            .of-header-final-status {
+                width: 100%;
+                min-width: 0;
+                text-align: left;
+            }
+            .of-stepper-final {
+                padding: 12px;
+            }
+            .of-stepper-final-track {
+                gap: 6px;
+            }
+            .of-stepper-final .of-step {
+                gap: 5px;
+                font-size: 11px;
+            }
+            .of-stepper-final .of-step-dot {
+                width: 28px;
+                height: 28px;
+                flex-basis: 28px;
+            }
+            .of-summary-final {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 8px;
+            }
+            .of-summary-final-card {
+                min-height: 64px;
+                padding: 10px;
+            }
+            .of-summary-final-value {
+                font-size: 15px;
+            }
+            div.st-key-of_header_final {
+                align-items: flex-start;
+                flex-direction: column;
+                padding: 16px;
+            }
+            div.st-key-of_header_final div[data-testid="stColumn"]:last-child {
+                width: 100%;
+                min-width: 0;
+                text-align: left;
+            }
+            div.st-key-of_stepper_final {
+                padding: 12px;
+            }
+            div.st-key-of_summary_final div[data-testid="stColumn"] {
+                min-height: 64px;
+                padding: 10px;
+            }
+            div.st-key-of_summary_final strong {
+                font-size: 15px;
+            }
+            .of-header {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 12px;
+                padding: 16px;
+            }
+            .of-header-title {
+                font-size: 20px;
+            }
+            .of-header-status {
+                width: 100%;
+                min-width: 0;
+                text-align: left;
+            }
+            .of-stepper {
+                padding: 12px;
+            }
+            .of-stepper-track {
+                gap: 6px;
+            }
+            .of-step {
+                gap: 5px;
+                font-size: 11px;
+            }
+            .of-step-dot {
+                width: 28px;
+                height: 28px;
+                flex-basis: 28px;
+            }
+            .of-operation-summary {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 8px;
+            }
+            .of-operation-card {
+                padding: 10px;
+            }
+            .of-operation-value {
+                font-size: 15px;
+            }
+        }
         </style>
         """,
         unsafe_allow_html=True)
 
+    of_step_atual = st.session_state.get("of_step", "IDLE")
+    of_qtd_preview = len(st.session_state.df_preview_oficial)
+    of_qtd_carrinho = len(st.session_state.df_carrinho_oficial)
+    of_ids_carrinho = {
+        str(pedido).strip()
+        for pedido in st.session_state.df_carrinho_oficial.get("PEDIDO", pd.Series(dtype=str)).tolist()
+        if str(pedido).strip()
+    }
+    of_ids_injetados = {
+        str(pedido).strip()
+        for pedido in st.session_state.of_pedidos_injetados
+        if str(pedido).strip()
+    }
+    of_qtd_injetados = len(of_ids_carrinho & of_ids_injetados)
+    of_lote_totalmente_injetado = bool(of_ids_carrinho) and of_ids_carrinho <= of_ids_injetados
+    of_qtd_sem_motorista = 0
+    if of_qtd_preview:
+        of_qtd_sem_motorista = int(
+            st.session_state.df_preview_oficial["AGENTE_RAW"].astype(str).str.strip().isin(
+                ["", "NAN", "NONE"]
+            ).sum()
+        )
+
+    if of_step_atual == "PROCESSING":
+        of_etapa_atual = 3
+        of_etapa_status = "Enviar"
+    elif of_step_atual == "CONFIRMING":
+        of_etapa_atual = 3
+        of_etapa_status = "Confirmar envio"
+    elif of_lote_totalmente_injetado:
+        of_etapa_atual = 3
+        of_etapa_status = "Injetado na GRID"
+    elif of_qtd_carrinho:
+        of_etapa_atual = 3
+        of_etapa_status = "Enviar"
+    elif of_qtd_preview:
+        of_etapa_atual = 2
+        of_etapa_status = "Conferir"
+    else:
+        of_etapa_atual = 1
+        of_etapa_status = "Importar"
+
+    of_etapas = [
+        ("1", "Importar"),
+        ("2", "Conferir"),
+        ("3", "Enviar"),
+    ]
+    of_etapas_html = []
+    for indice, (numero, nome) in enumerate(of_etapas, start=1):
+        if indice < of_etapa_atual:
+            classe_etapa = "of-step-complete"
+            marcador = "✓"
+        elif indice == of_etapa_atual:
+            classe_etapa = "of-step-current"
+            marcador = numero
+        else:
+            classe_etapa = ""
+            marcador = numero
+
+        of_etapas_html.append(
+            f'<div class="of-step {classe_etapa}">'
+            f'<div class="of-step-dot">{marcador}</div>'
+            f'<div>{nome}</div>'
+            '</div>'
+        )
+
+    st.markdown(
+        '<div class="of-stepper-final">'
+        '<div class="of-stepper-final-heading">'
+        f'<div>Etapa atual: {of_etapa_status}</div>'
+        f'<div>{of_etapa_atual} de 3</div>'
+        '</div>'
+        '<div class="of-stepper-final-track">'
+        f'{of_etapas_html[0]}'
+        '<div class="of-step-line"></div>'
+        f'{of_etapas_html[1]}'
+        '<div class="of-step-line"></div>'
+        f'{of_etapas_html[2]}'
+        '</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        '<div class="of-summary-final">'
+        '<div class="of-summary-final-card">'
+        '<div class="of-summary-final-label">Pedidos analisados</div>'
+        f'<div class="of-summary-final-value">{of_qtd_preview} pedido(s)</div>'
+        '</div>'
+        '<div class="of-summary-final-card">'
+        '<div class="of-summary-final-label">Pedidos preparados</div>'
+        f'<div class="of-summary-final-value">{of_qtd_carrinho} pedido(s)</div>'
+        '</div>'
+        '<div class="of-summary-final-card">'
+        '<div class="of-summary-final-label">Itens para revisar</div>'
+        f'<div class="of-summary-final-value {"alert" if of_qtd_sem_motorista else ""}">{of_qtd_sem_motorista} sem motorista</div>'
+        '</div>'
+        '<div class="of-summary-final-card">'
+        '<div class="of-summary-final-label">Situação atual</div>'
+        f'<div class="of-summary-final-value current">{of_etapa_status}</div>'
+        '</div>'
+        '</div>',
+        unsafe_allow_html=True,
+    )
+
     # 🔥 CRIAR TABS: IMPORTAÇÃO AVULSA E GESTÃO DE PEDIDOS FIXOS 🔥
-    tab_import, tab_fixos_of, tab_envios_of = st.tabs(
-        ["📋 1. Importação Avulsa (Matriz)", "🔁 2. Gestão de Pedidos Fixos", "🚀 3. Central de Envios"])
+    tab_import, tab_envios_of, tab_fixos_of = st.tabs(
+        ["📋 1. Importação Avulsa (Matriz)", "🚀 2. Central de Envios", "🔁 3. Gestão de Pedidos Fixos"])
 
     with tab_import:
         with st.container(border=True):
@@ -6977,7 +8090,7 @@ elif menu == "📥 Importações":
                 st.success(f"✅ Lote validado! {len(df_ok)} pedidos prontos.")
                 st.dataframe(df_ok, hide_index=True)
 
-                if st.button("➕ Adicionar ao Carrinho Oficial (Cumulativo)", type="primary", key="add_carrinho_oficial"):
+                if st.button("➕ Adicionar ao Lote para Injeção na GRID", type="primary", key="add_carrinho_oficial"):
                     with st.spinner("Gerando IDs sequenciais e adicionando ao carrinho..."):
                         try:
                             agora_click = time.time()
@@ -7022,7 +8135,7 @@ elif menu == "📥 Importações":
                                 st.session_state.df_carrinho_oficial = pd.concat([st.session_state.df_carrinho_oficial, df_ok_add], ignore_index=True)
 
                             st.session_state.df_preview_oficial = pd.DataFrame()
-                            st.session_state.ui_toast = {'msg': "Pedidos adicionados ao carrinho com sucesso!", 'icon': "🛒"}
+                            st.session_state.ui_toast = {'msg': "Pedidos adicionados ao lote. Use Injetar Lote para gravar na GRID.", 'icon': "📋"}
                             st.rerun()
                         except Exception as e:
                             st.error(f"Erro: {e}")
@@ -7370,40 +8483,42 @@ elif menu == "📥 Importações":
                 for _, row in resumo_tom_of.iterrows()
             ])
 
-            st.markdown("### 🛒 Carrinho de Expedição Oficial")
-            st.markdown("<p style='font-size:13px; color:#64748B; margin-top:-8px;'>Mesa cumulativa com edição direta e transmissão monitorada para os motoristas.</p>", unsafe_allow_html=True)
+            st.markdown("### 🛒 Pedidos Preparados")
+            st.markdown("<p style='font-size:13px; color:#64748B; margin-top:-8px;'>Confira os pedidos antes de enviar para a GRID e para os motoristas.</p>", unsafe_allow_html=True)
 
-            col_kpi_of_1, col_kpi_of_2, col_kpi_of_3 = st.columns([1.15, 2.35, 1])
-            with col_kpi_of_1:
-                st.markdown(f"""
-                    <div class='of-card' style='text-align:center; background:linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border:1px solid #334155;'>
-                        <div style='font-size:11px; font-weight:800; color:#93C5FD; text-transform:uppercase; letter-spacing:0.7px;'>Volumes no Carrinho</div>
-                        <div style='font-size:44px; font-weight:900; color:#FFFFFF; line-height:1.05; margin-top:2px;'>{total_volumes_of}</div>
-                        <div style='font-size:12px; color:#CBD5E1; margin-top:4px;'>Clientes ativos: <b>{clientes_unicos_of}</b></div>
-                        <div style='margin-top:10px; padding-top:8px; border-top:1px solid rgba(148,163,184,0.35); font-size:11px; color:#E2E8F0;'>
-                            Maior concentração: <b>{top_cliente_pct_of}%</b>
+            with st.container(key="of_cart_summary_clean"):
+                col_kpi_of_1, col_kpi_of_2, col_kpi_of_3 = st.columns([1.15, 2.35, 1])
+                with col_kpi_of_1:
+                    st.markdown(f"""
+                        <div class='of-card' style='text-align:center;'>
+                            <div style='font-size:10px; font-weight:800; color:#64748B; text-transform:uppercase; letter-spacing:0.6px;'>Pedidos Preparados</div>
+                            <div style='font-size:34px; font-weight:900; color:#0F172A; line-height:1.05; margin-top:2px;'>{total_volumes_of}</div>
+                            <div style='font-size:11px; color:#475569; margin-top:4px;'>Clientes ativos: <b>{clientes_unicos_of}</b></div>
+                            <div style='margin-top:8px; padding-top:7px; border-top:1px solid #E2E8F0; font-size:10px; color:#475569;'>
+                                Maior concentração: <b>{top_cliente_pct_of}%</b>
+                            </div>
                         </div>
-                    </div>
-                """, unsafe_allow_html=True)
-            with col_kpi_of_2:
-                st.markdown(f"""
-                    <div class='of-card' style='padding:14px;'>
-                        <div class='of-card-title'>Detalhamento por Conta de Cliente</div>
-                        <div style='font-size:14px; font-weight:600; color:#334155; margin:10px 0 2px 0; line-height:1.7;'>
-                            {resumo_tom_str}
+                    """, unsafe_allow_html=True)
+                with col_kpi_of_2:
+                    st.markdown(f"""
+                        <div class='of-card'>
+                            <div class='of-card-title'>Pedidos por Cliente</div>
+                            <div class='of-card-subtitle' style='margin-top:6px; line-height:1.55;'>
+                                {resumo_tom_str}
+                            </div>
                         </div>
-                    </div>
-                """, unsafe_allow_html=True)
-            with col_kpi_of_3:
-                if st.button("🗑️ Esvaziar Todo Carrinho", type="secondary", use_container_width=True, key="oficial_esvaziar_carrinho", help="Zera completamente a memória temporária"):
-                    st.session_state.df_carrinho_oficial = pd.DataFrame()
-                    st.session_state.of_step = 'IDLE'
-                    st.session_state.of_df_dispatch = pd.DataFrame()
-                    if 'contador_oficial_temp' in st.session_state:
-                        del st.session_state.contador_oficial_temp
-                    st.success("Mesa limpa e pronta para o próximo lote!")
-                    time.sleep(1)
-                    st.rerun()
+                    """, unsafe_allow_html=True)
+                with col_kpi_of_3:
+                    if st.button("🗑️ Limpar Todos os Pedidos", type="secondary", use_container_width=True, key="oficial_esvaziar_carrinho", help="Remove os pedidos preparados desta tela"):
+                        st.session_state.df_carrinho_oficial = pd.DataFrame()
+                        st.session_state.of_step = 'IDLE'
+                        st.session_state.of_df_dispatch = pd.DataFrame()
+                        st.session_state.of_pedidos_injetados = []
+                        if 'contador_oficial_temp' in st.session_state:
+                            del st.session_state.contador_oficial_temp
+                        st.success("Mesa limpa e pronta para o próximo lote!")
+                        time.sleep(1)
+                        st.rerun()
 
             st.markdown("#### 🕵️‍♂️ Grid Interativa Cumulativa")
             df_editado_oficial = st.data_editor(
@@ -7413,7 +8528,7 @@ elif menu == "📥 Importações":
                 key="oficial_grid_master")
 
             st.markdown("---")
-            st.markdown("### 🎛️ Mesa de Comando Oficial")
+            st.markdown("### 🎛️ Próximos Passos")
 
             # ---------------------------------------------------------------------
             # ESTADOS: IDLE e CONFIRMING (Exibe os botões em 3 colunas)
@@ -7424,16 +8539,23 @@ elif menu == "📥 Importações":
                 if st.session_state.of_step == 'IDLE':
                     col_etapa_1, col_etapa_2, col_etapa_3 = st.columns(3)
                     with col_etapa_1:
-                        st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 1</div><div class='of-card-subtitle'><b>Injetar no Banco</b><br>Persistência oficial dos pedidos editados na base operacional.</div></div>", unsafe_allow_html=True)
+                        st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 1</div><div class='of-card-subtitle'><b>Enviar para a GRID</b><br>Salva os pedidos preparados na base oficial.</div></div>", unsafe_allow_html=True)
                     with col_etapa_2:
-                        st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 2</div><div class='of-card-subtitle'><b>Disparar WhatsApp</b><br>Envio monitorado das mensagens por motorista.</div></div>", unsafe_allow_html=True)
+                        st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 2</div><div class='of-card-subtitle'><b>Enviar pelo WhatsApp</b><br>Envia as rotas para cada motorista.</div></div>", unsafe_allow_html=True)
                     with col_etapa_3:
-                        st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 3</div><div class='of-card-subtitle'><b>Finalizar a Mesa</b><br>Limpeza da carga após a conferência operacional.</div></div>", unsafe_allow_html=True)
+                        st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 3</div><div class='of-card-subtitle'><b>Concluir</b><br>Limpa a tela depois que tudo estiver pronto.</div></div>", unsafe_allow_html=True)
 
-                col_inj, col_disparo, col_limp = st.columns(3, gap="medium")
+                of_col_widths = [0.85, 2.3, 0.85] if st.session_state.of_step == 'CONFIRMING' else [1, 1, 1]
+                col_inj, col_disparo, col_limp = st.columns(of_col_widths, gap="medium")
 
                 with col_inj:
-                    if st.button("🚀 1. Injetar Lote no Banco", type="primary", use_container_width=True):
+                    if st.button(
+                        "✅ Lote já injetado na GRID" if of_lote_totalmente_injetado else "🚀 1. Injetar Lote no Banco",
+                        type="primary",
+                        use_container_width=True,
+                        disabled=of_lote_totalmente_injetado,
+                        help="Este lote já foi gravado na GRID. Não é necessário injetá-lo novamente.",
+                    ):
                         with st.spinner("🚀 Injetando lotes no banco de dados principal e AppSheet..."):
                             try:
                                 colunas_bd_oficiais = ['DATA', 'PEDIDO', 'TOMADOR', 'LABORATORIO', 'CNPJ', 'ENDERECO', 'NUMERO', 'BAIRRO', 'CIDADE', 'UF', 'CEP', 'STATUS', 'AGENTE_RAW', 'PRAZO_DIAS', 'DATA_LIMITE', 'DATA_ENTREGA', 'FOTO', 'ROMANEIO', 'ZAP_ENVIADO', 'FATURA', 'OBSERVACOES']
@@ -7449,8 +8571,12 @@ elif menu == "📥 Importações":
                                     df_up_final = pd.DataFrame(dados_m[1:], columns=dados_m[0])
                                 else:
                                     df_up_final = pd.DataFrame(columns=dados_m[0] if dados_m else colunas_bd_oficiais)
-                                pedidos_existentes = df_up_final['PEDIDO'].astype(str).tolist()
-                                df_to_insert_clean = df_to_insert[~df_to_insert['PEDIDO'].astype(str).isin(pedidos_existentes)]
+                                pedidos_existentes = set(df_up_final['PEDIDO'].astype(str).str.strip())
+                                ids_lote = set(df_to_insert['PEDIDO'].astype(str).str.strip())
+                                ids_duplicados = ids_lote & pedidos_existentes
+                                df_to_insert_clean = df_to_insert[
+                                    ~df_to_insert['PEDIDO'].astype(str).str.strip().isin(pedidos_existentes)
+                                ].drop_duplicates(subset=['PEDIDO'], keep='first')
 
                                 if not df_to_insert_clean.empty:
                                     df_up_final = pd.concat([df_up_final, df_to_insert_clean], ignore_index=True)
@@ -7475,7 +8601,22 @@ elif menu == "📥 Importações":
                                     if lista_app_of:
                                         despachar_para_appsheet(lista_app_of)
 
-                                st.success("🎉 SUCESSO! O Lote foi injetado no C.C.O. Prossiga para a transmissão.")
+                                st.session_state.of_pedidos_injetados = sorted(
+                                    of_ids_injetados | ids_lote
+                                )
+
+                                if df_to_insert_clean.empty:
+                                    st.warning(
+                                        f"⚠️ Nenhum pedido novo foi gravado. {len(ids_duplicados)} pedido(s) já existiam na GRID."
+                                    )
+                                else:
+                                    st.success(
+                                        f"✅ {len(df_to_insert_clean)} pedido(s) gravado(s) na GRID"
+                                        + (
+                                            f"; {len(ids_duplicados)} duplicado(s) ignorado(s)."
+                                            if ids_duplicados else "."
+                                        )
+                                    )
                                 time.sleep(2.0)
                                 carregar_dados_completos.clear()
                                 st.rerun()
@@ -7489,7 +8630,19 @@ elif menu == "📥 Importações":
                             st.session_state.of_step = 'CONFIRMING'
                             st.rerun()
                     else: # CONFIRMING
-                        st.markdown("<div style='background-color:#FEF2F2; border:2px solid #FCA5A5; border-radius:12px; padding:18px; margin-bottom:14px;'><h4 style='margin:0; color:#991B1B;'>⚠️ Confirmação de Disparo Crítico</h4><p style='margin:6px 0 0 0; color:#7F1D1D;'>Você está prestes a disparar mensagens oficiais via WhatsApp para os motoristas do lote selecionado.</p></div>", unsafe_allow_html=True)
+                        of_qtd_motoristas_confirmacao = int(df_editado_oficial['AGENTE_RAW'].dropna().nunique())
+                        st.markdown(
+                            "<div class='of-confirmation-card'>"
+                            "<h4>⚠️ Confirmação de Disparo Crítico</h4>"
+                            "<p>Revise o lote antes de iniciar o envio oficial pelo WhatsApp.</p>"
+                            "<div class='of-confirmation-summary'>"
+                            f"<div>Pedidos<strong>{len(df_editado_oficial)}</strong></div>"
+                            f"<div>Motoristas<strong>{of_qtd_motoristas_confirmacao}</strong></div>"
+                            "<div>Status<strong>Pronto para enviar</strong></div>"
+                            "</div>"
+                            "</div>",
+                            unsafe_allow_html=True,
+                        )
                         c_ok, c_cancel = st.columns(2)
                         if c_ok.button("✔️ CONFIRMAR E DISPARAR", type="primary", use_container_width=True):
                             st.session_state.of_step = 'PROCESSING'
@@ -7504,6 +8657,7 @@ elif menu == "📥 Importações":
                         st.session_state.df_carrinho_oficial = pd.DataFrame()
                         st.session_state.of_step = 'IDLE'
                         st.session_state.of_df_dispatch = pd.DataFrame()
+                        st.session_state.of_pedidos_injetados = []
                         if 'contador_oficial_temp' in st.session_state:
                             del st.session_state.contador_oficial_temp
                         st.success("Mesa limpa e pronta para o próximo lote!")
@@ -7799,7 +8953,285 @@ elif menu == "📥 Importações Umove":
     st.markdown(
         """
         <style>
+        .umove-header,
+        .umove-stepper,
+        .umove-validation-strip,
+        .umove-operation-summary {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        }
+        .umove-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 24px;
+            margin: 0 0 12px;
+            padding: 18px 20px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+            box-shadow: 0 8px 20px rgba(15, 23, 42, 0.10);
+        }
+        .umove-header-copy {
+            min-width: 0;
+        }
+        .umove-header-eyebrow {
+            margin: 0 0 4px;
+            color: #93c5fd;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.7px;
+            text-transform: uppercase;
+        }
+        .umove-header-title {
+            margin: 0;
+            color: #ffffff;
+            font-size: 22px;
+            font-weight: 800;
+            line-height: 1.2;
+        }
+        .umove-header-description {
+            max-width: 650px;
+            margin: 5px 0 0;
+            color: #cbd5e1;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        .umove-header-lot {
+            flex: 0 0 auto;
+            min-width: 170px;
+            padding: 10px 12px;
+            border: 1px solid rgba(147, 197, 253, 0.35);
+            border-radius: 10px;
+            background: rgba(15, 23, 42, 0.45);
+            text-align: right;
+        }
+        .umove-header-lot-label {
+            color: #93c5fd;
+            font-size: 9px;
+            font-weight: 800;
+            letter-spacing: 0.6px;
+            text-transform: uppercase;
+        }
+        .umove-header-lot-value {
+            color: #ffffff;
+            font-size: 20px;
+            font-weight: 900;
+            line-height: 1.2;
+        }
+        .umove-header-lot-detail {
+            color: #cbd5e1;
+            font-size: 10px;
+            margin-top: 3px;
+        }
+        .umove-stepper {
+            margin: 0 0 18px;
+            padding: 14px 16px;
+            border: 1px solid #dbe3ef;
+            border-radius: 14px;
+            background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+            box-shadow: 0 6px 18px rgba(15, 23, 42, 0.07);
+        }
+        .umove-stepper-heading {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 12px;
+            color: #334155;
+            font-size: 12px;
+            font-weight: 800;
+        }
+        .umove-stepper-count {
+            color: #64748b;
+            font-size: 11px;
+            font-weight: 700;
+        }
+        .umove-stepper-track {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .umove-step {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            min-width: 0;
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 800;
+            white-space: nowrap;
+        }
+        .umove-step-dot {
+            width: 30px;
+            height: 30px;
+            flex: 0 0 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid #cbd5e1;
+            border-radius: 50%;
+            background: #f8fafc;
+            color: #94a3b8;
+            font-size: 12px;
+            font-weight: 900;
+        }
+        .umove-step-line {
+            height: 2px;
+            flex: 1 1 auto;
+            background: #dbe3ef;
+        }
+        .umove-step-current {
+            color: #1d4ed8;
+        }
+        .umove-step-current .umove-step-dot {
+            border-color: #2563eb;
+            background: #eff6ff;
+            color: #1d4ed8;
+            box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.10);
+        }
+        .umove-step-complete {
+            color: #0f766e;
+        }
+        .umove-step-complete .umove-step-dot {
+            border-color: #0f766e;
+            background: #0f766e;
+            color: #ffffff;
+        }
+        .umove-step-complete + .umove-step-line {
+            background: #99f6e4;
+        }
+        .umove-validation-strip {
+            display: flex;
+            align-items: stretch;
+            gap: 0;
+            margin: 0 0 14px;
+            overflow: hidden;
+            border: 1px solid #dbe3ef;
+            border-radius: 10px;
+            background: #f8fafc;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+        }
+        .umove-validation-item {
+            flex: 1 1 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 7px;
+            min-width: 0;
+            padding: 9px 12px;
+            border-right: 1px solid #dbe3ef;
+            color: #334155;
+            font-size: 12px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+        .umove-validation-item:last-child {
+            border-right: 0;
+        }
+        .umove-validation-item strong {
+            color: #0f172a;
+            font-size: 15px;
+            font-weight: 900;
+        }
+        .umove-validation-item.warning strong {
+            color: #b45309;
+        }
+        .umove-validation-item.danger strong {
+            color: #b91c1c;
+        }
+        .umove-operation-summary {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 10px;
+            margin: 0 0 16px;
+        }
+        .umove-operation-card {
+            padding: 12px 14px;
+            border: 1px solid #dbe3ef;
+            border-radius: 12px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        }
+        .umove-operation-label {
+            color: #64748b;
+            font-size: 10px;
+            font-weight: 800;
+            letter-spacing: 0.35px;
+            text-transform: uppercase;
+        }
+        .umove-operation-value {
+            margin-top: 4px;
+            color: #0f172a;
+            font-size: 16px;
+            font-weight: 900;
+            line-height: 1.2;
+        }
+        .umove-operation-value.alert {
+            color: #b45309;
+        }
+        div.st-key-add_carrinho_sb,
+        div.st-key-umove_persistir_carrinho {
+            position: sticky;
+            bottom: 12px;
+            z-index: 20;
+            padding: 8px;
+            border: 1px solid #bfdbfe;
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.96);
+            box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+        }
         @media (max-width: 768px) {
+            .umove-header {
+                align-items: flex-start;
+                flex-direction: column;
+                gap: 12px;
+                padding: 16px;
+            }
+            .umove-header-title {
+                font-size: 20px;
+            }
+            .umove-header-lot {
+                width: 100%;
+                min-width: 0;
+                text-align: left;
+            }
+            .umove-stepper {
+                padding: 12px;
+            }
+            .umove-stepper-track {
+                gap: 6px;
+            }
+            .umove-step {
+                gap: 5px;
+                font-size: 11px;
+            }
+            .umove-step-dot {
+                width: 28px;
+                height: 28px;
+                flex-basis: 28px;
+            }
+            .umove-validation-strip {
+                overflow-x: auto;
+            }
+            .umove-validation-item {
+                flex: 0 0 auto;
+                min-width: 150px;
+                padding: 8px 10px;
+                font-size: 11px;
+            }
+            .umove-validation-item strong {
+                font-size: 14px;
+            }
+            .umove-operation-summary {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 8px;
+            }
+            .umove-operation-card {
+                padding: 9px 10px;
+            }
+            .umove-operation-value {
+                font-size: 15px;
+            }
             div[data-testid="stTabs"] div[data-baseweb="tab-list"] { flex-wrap: nowrap !important; overflow-x: auto !important; gap: 8px !important; margin: 0 -0.25rem 14px !important; padding: 0 0.25rem 4px !important; scrollbar-width: thin; }
             div[data-testid="stTabs"] button[role="tab"] { flex: 0 0 auto !important; min-height: 42px !important; padding: 0 12px !important; font-size: 12px !important; }
             div[data-testid="stTabs"] button[role="tab"] p { white-space: nowrap !important; }
@@ -8112,20 +9544,127 @@ elif menu == "📥 Importações Umove":
     total_carrinho_umove = len(st.session_state.df_sandbox_mem)
     lote_umove = st.session_state.umove_lote_atual_id or "Em preparação"
     status_carrinho_umove = "Pronto para expedição" if total_carrinho_umove else "Aguardando matriz"
-    st.markdown(f"""
-        <div style="display:flex; justify-content:space-between; align-items:center; gap:24px; margin:0 0 12px; padding:22px 24px; border:1px solid #164e63; border-radius:8px; background:linear-gradient(115deg, #102a43 0%, #164e63 58%, #0f766e 100%); box-shadow:0 12px 26px rgba(15,42,67,0.18);">
-            <div style="min-width:0;">
-                <div style="margin:0 0 5px; color:#99f6e4; font-size:11px; font-weight:800; letter-spacing:0.8px; text-transform:uppercase;">Centro operacional Umove</div>
-                <div style="margin:0; color:#ffffff; font-size:26px; font-weight:800; line-height:1.15;">Importação e Central de Envios</div>
-                <div style="max-width:650px; margin:7px 0 0; color:#d9f7f2; font-size:13px; line-height:1.45;">Prepare os pedidos, confira os dados e envie as rotas para os motoristas.</div>
+    st.html(f"""
+        <div class="umove-header">
+            <div class="umove-header-copy">
+                <div class="umove-header-eyebrow">Central de Importação</div>
+                <div class="umove-header-title">Importação Umove</div>
+                <div class="umove-header-description">Prepare os pedidos, confira os dados e envie as rotas para os motoristas.</div>
             </div>
-            <div style="flex:0 0 auto; min-width:170px; padding:11px 14px; border:1px solid rgba(255,255,255,0.30); border-radius:8px; background:rgba(7,28,45,0.26); text-align:right;">
-                <div style="color:#b8f3ea; font-size:10px; font-weight:800; letter-spacing:0.7px; text-transform:uppercase;">Lote atual</div>
-                <div style="color:#ffffff; font-size:25px; font-weight:800; line-height:1.1;">{total_carrinho_umove} pedido(s)</div>
-                <div style="color:#d9f7f2; font-size:11px; margin-top:3px;">{lote_umove} · {status_carrinho_umove}</div>
+            <div class="umove-header-lot">
+                <div class="umove-header-lot-label">Pedidos preparados</div>
+                <div class="umove-header-lot-value">{total_carrinho_umove} pedido(s)</div>
+                <div class="umove-header-lot-detail">{lote_umove} · {status_carrinho_umove}</div>
             </div>
         </div>
-    """, unsafe_allow_html=True)
+    """)
+
+    umove_step_atual = st.session_state.get("umove_step", "IDLE")
+
+    if umove_step_atual == "COMPLETED":
+        umove_etapa_atual = 3
+        umove_etapa_status = "Concluído"
+    elif umove_step_atual in ["CONFIRMING", "PROCESSING"]:
+        umove_etapa_atual = 3
+        umove_etapa_status = "Enviar"
+    elif not st.session_state.df_sandbox_mem.empty:
+        umove_etapa_atual = 3
+        umove_etapa_status = "Enviar"
+    elif not st.session_state.df_preview_sb.empty:
+        umove_etapa_atual = 2
+        umove_etapa_status = "Conferir"
+    else:
+        umove_etapa_atual = 1
+        umove_etapa_status = "Importar"
+
+    umove_etapas = [
+        ("1", "Importar"),
+        ("2", "Conferir"),
+        ("3", "Enviar"),
+    ]
+    umove_etapas_html = []
+    for indice, (numero, nome) in enumerate(umove_etapas, start=1):
+        if umove_step_atual == "COMPLETED" or indice < umove_etapa_atual:
+            classe_etapa = "umove-step-complete"
+            marcador = "✓"
+        elif indice == umove_etapa_atual:
+            classe_etapa = "umove-step-current"
+            marcador = numero
+        else:
+            classe_etapa = ""
+            marcador = numero
+
+        umove_etapas_html.append(
+            f"""
+            <div class="umove-step {classe_etapa}">
+                <div class="umove-step-dot">{marcador}</div>
+                <div>{nome}</div>
+            </div>
+            """
+        )
+
+    st.html(
+        f"""
+        <div class="umove-stepper">
+            <div class="umove-stepper-heading">
+                <div>Etapa atual: {umove_etapa_status}</div>
+                <div class="umove-stepper-count">{umove_etapa_atual} de 3</div>
+            </div>
+            <div class="umove-stepper-track">
+                {umove_etapas_html[0]}
+                <div class="umove-step-line"></div>
+                {umove_etapas_html[1]}
+                <div class="umove-step-line"></div>
+                {umove_etapas_html[2]}
+            </div>
+        </div>
+        """,
+    )
+
+    umove_qtd_preview = len(st.session_state.df_preview_sb)
+    umove_qtd_carrinho = len(st.session_state.df_sandbox_mem)
+    umove_qtd_sem_motorista = 0
+    if umove_qtd_preview:
+        umove_qtd_sem_motorista = int(
+            (
+                st.session_state.df_preview_sb["AGENTE_RAW"].astype(str).str.strip().isin(["", "NAN", "NONE"])
+            ).sum()
+        )
+
+    umove_status_operacional = "Aguardando matriz"
+    if umove_step_atual == "PROCESSING":
+        umove_status_operacional = "Disparo em andamento"
+    elif umove_step_atual == "CONFIRMING":
+        umove_status_operacional = "Aguardando confirmação"
+    elif umove_step_atual == "COMPLETED":
+        umove_status_operacional = "Disparo concluído"
+    elif umove_qtd_carrinho:
+        umove_status_operacional = "Pronto para envio"
+    elif umove_qtd_preview:
+        umove_status_operacional = "Aguardando conferência"
+
+    st.html(
+        f"""
+        <div class="umove-operation-summary">
+            <div class="umove-operation-card">
+                <div class="umove-operation-label">Pedidos analisados</div>
+                <div class="umove-operation-value">{umove_qtd_preview} pedido(s)</div>
+            </div>
+            <div class="umove-operation-card">
+                <div class="umove-operation-label">Pedidos preparados</div>
+                <div class="umove-operation-value">{umove_qtd_carrinho} pedido(s)</div>
+            </div>
+            <div class="umove-operation-card">
+                <div class="umove-operation-label">Itens para revisar</div>
+                <div class="umove-operation-value {'alert' if umove_qtd_sem_motorista else ''}">{umove_qtd_sem_motorista} sem motorista</div>
+            </div>
+            <div class="umove-operation-card">
+                <div class="umove-operation-label">Situação atual</div>
+                <div class="umove-operation-value">{umove_status_operacional}</div>
+            </div>
+        </div>
+        """
+    )
 
     @st.cache_data(ttl=600, show_spinner=False)
     def carregar_agendamentos_fixos():
@@ -8293,7 +9832,34 @@ elif menu == "📥 Importações Umove":
         st.markdown("#### 2️⃣ Cole os Dados")
         with st.container(border=True):
             st.markdown("<span style='font-size:13px; font-weight:bold; color:#475569;'>Área de Transferência (Ctrl+V)</span>", unsafe_allow_html=True)
-            txt_sb = st.text_area("Dados Brutos", height=180, placeholder="Cole aqui as colunas copiadas do Excel ou do seu sistema legado...", label_visibility="collapsed")
+            txt_sb = st.text_area(
+                "Dados Brutos",
+                height=180,
+                placeholder="Cole aqui as colunas copiadas do Excel ou do seu sistema legado...",
+                label_visibility="collapsed",
+                key="umove_matriz_bruta",
+            )
+
+            if txt_sb.strip():
+                delim_preview = '\t' if '\t' in txt_sb else (';' if ';' in txt_sb else ',')
+                nome_separador = "tabulação" if delim_preview == '\t' else delim_preview
+                try:
+                    df_previa_bruta = pd.read_csv(
+                        io.StringIO(txt_sb),
+                        sep=delim_preview,
+                        header=None,
+                        dtype=str,
+                        nrows=4,
+                    ).fillna("")
+                    st.caption(f"Prévia da matriz · separador detectado: **{nome_separador}**")
+                    st.dataframe(
+                        df_previa_bruta,
+                        hide_index=True,
+                        use_container_width=True,
+                        height=145,
+                    )
+                except Exception:
+                    st.warning("Não foi possível montar a prévia. Confira o separador ou a estrutura da matriz.")
 
             @st.dialog("Confirmar inclusão no carrinho")
             def confirmar_importacao_umove(qtd_pedidos, tomador, assinatura_previa):
@@ -8313,7 +9879,7 @@ elif menu == "📥 Importações Umove":
                     st.rerun()
 
             st.write("") # Respiro visual
-            solicitar_processamento = st.button("🔍 PROCESSAR E VALIDAR MATRIZ", type="primary", use_container_width=True)
+            solicitar_processamento = st.button("🔍 ANALISAR MATRIZ", type="primary", use_container_width=True)
             if solicitar_processamento:
                 if not txt_sb or tom_sandbox == "Selecione...":
                     st.error("⚠️ Selecione o tomador e cole os dados da matriz antes de continuar.")
@@ -8408,6 +9974,31 @@ elif menu == "📥 Importações Umove":
             mask_err = (df_preview['AGENTE_RAW'].astype(str).str.strip() == "") | (df_preview['AGENTE_RAW'].astype(str).str.upper() == "NAN")
             df_err = df_preview[mask_err]
             df_ok = df_preview[~mask_err]
+
+            campos_endereco = ['ENDERECO', 'NUMERO', 'BAIRRO', 'CIDADE', 'UF', 'CEP']
+            mask_endereco_incompleto = df_preview[campos_endereco].astype(str).apply(
+                lambda coluna: coluna.str.strip().isin(["", "NAN", "NONE"])
+            ).any(axis=1)
+            qtd_endereco_incompleto = int(mask_endereco_incompleto.sum())
+
+            st.html(
+                f"""
+                <div class="umove-validation-strip">
+                    <div class="umove-validation-item">
+                        <span>Pedidos analisados</span>
+                        <strong>{len(df_preview)}</strong>
+                    </div>
+                    <div class="umove-validation-item warning">
+                        <span>Sem motorista</span>
+                        <strong>{len(df_err)}</strong>
+                    </div>
+                    <div class="umove-validation-item danger">
+                        <span>Endereço incompleto</span>
+                        <strong>{qtd_endereco_incompleto}</strong>
+                    </div>
+                </div>
+                """
+            )
 
             if not df_err.empty:
                 st.markdown(f"""
@@ -8897,14 +10488,14 @@ elif menu == "📥 Importações Umove":
                 for _, row in resumo_tom.iterrows()
             ])
 
-            st.markdown("### 🛒 Carrinho de Expedição Oficial")
-            st.markdown("<p style='font-size:13px; color:#64748B; margin-top:-8px;'>Mesa cumulativa com edição direta, mantendo a injeção na própria base oficial.</p>", unsafe_allow_html=True)
+            st.markdown("### 🛒 Pedidos Preparados")
+            st.markdown("<p style='font-size:13px; color:#64748B; margin-top:-8px;'>Confira os pedidos antes de baixar os arquivos ou enviar para os motoristas.</p>", unsafe_allow_html=True)
 
             col_kpi_of_1, col_kpi_of_2, col_kpi_of_3 = st.columns([1.15, 2.35, 1])
             with col_kpi_of_1:
                 st.markdown(f"""
                     <div class='of-card' style='text-align:center; background:linear-gradient(135deg, #0F172A 0%, #1E293B 100%); border:1px solid #334155;'>
-                        <div style='font-size:11px; font-weight:800; color:#93C5FD; text-transform:uppercase; letter-spacing:0.7px;'>Volumes no Carrinho</div>
+                        <div style='font-size:11px; font-weight:800; color:#93C5FD; text-transform:uppercase; letter-spacing:0.7px;'>Pedidos Preparados</div>
                         <div style='font-size:44px; font-weight:900; color:#FFFFFF; line-height:1.05; margin-top:2px;'>{total_volumes}</div>
                         <div style='font-size:12px; color:#CBD5E1; margin-top:4px;'>Clientes ativos: <b>{clientes_unicos}</b></div>
                         <div style='margin-top:10px; padding-top:8px; border-top:1px solid rgba(148,163,184,0.35); font-size:11px; color:#E2E8F0;'>
@@ -8915,14 +10506,14 @@ elif menu == "📥 Importações Umove":
             with col_kpi_of_2:
                 st.markdown(f"""
                     <div class='of-card' style='padding:14px;'>
-                        <div class='of-card-title'>Detalhamento por Conta de Cliente</div>
+                        <div class='of-card-title'>Pedidos por Cliente</div>
                         <div style='font-size:14px; font-weight:600; color:#334155; margin:10px 0 2px 0; line-height:1.7;'>
                             {resumo_tom_str}
                         </div>
                     </div>
                 """, unsafe_allow_html=True)
             with col_kpi_of_3:
-                if st.button("🗑️ Esvaziar Todo Carrinho", type="secondary", use_container_width=True, help="Zera completamente a memória temporária"):
+                if st.button("🗑️ Limpar Todos os Pedidos", type="secondary", use_container_width=True, help="Remove os pedidos preparados desta tela"):
                     st.session_state.df_sandbox_mem = pd.DataFrame()
                     st.session_state.umove_lote_atual_id = None
                     st.session_state.ui_toast = {'msg': "Mesa limpa com sucesso!", 'icon': "🧹"}
@@ -8951,7 +10542,12 @@ elif menu == "📥 Importações Umove":
             df_editado_sb = pd.DataFrame(resposta_grid_sb['data'])
                     
             # Painel de Controle Inferior da Grid (Agora limpo, apenas com o botão principal)
-            if st.button("💾 Persistir Alterações da Tabela na Nuvem", type="primary", use_container_width=True):
+            if st.button(
+                "💾 Persistir Alterações da Tabela na Nuvem",
+                type="primary",
+                use_container_width=True,
+                key="umove_persistir_carrinho",
+            ):
                 st.session_state.df_sandbox_mem = df_editado_sb
                 if st.session_state.umove_lote_atual_id is None:
                     st.session_state.umove_lote_atual_id = f"UMOVE-{datetime.now(FUSO_BR).strftime('%Y%m%d%H%M%S')}"
@@ -8966,17 +10562,17 @@ elif menu == "📥 Importações Umove":
 
             # Bloco de Exportação e Central de Envio Oficial
             st.markdown("---")
-            st.markdown("### 🚀 Central de Envio Oficial")
-            st.info("A base oficial mantém a lógica de injeção na própria grid, mas a central abaixo organiza envio, exportação e conferência em um único painel.")
+            st.markdown("### 🚀 Próximos Passos")
+            st.info("Confira os pedidos, faça o envio pelo WhatsApp ou baixe os arquivos para integração.")
                     
             col_env1, col_env2, col_env3 = st.columns([1, 1, 1])
 
             with col_env1:
-                st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 1</div><div class='of-card-subtitle'><b>Injetar no Banco</b><br>Persistência oficial dos pedidos editados na própria planilha.</div></div>", unsafe_allow_html=True)
+                st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 1</div><div class='of-card-subtitle'><b>Salvar os Pedidos</b><br>Guarda os pedidos preparados para continuar o trabalho.</div></div>", unsafe_allow_html=True)
             with col_env2:
-                st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 2</div><div class='of-card-subtitle'><b>Disparar WhatsApp</b><br>Envio das mensagens e anexos por motorista.</div></div>", unsafe_allow_html=True)
+                st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 2</div><div class='of-card-subtitle'><b>Enviar pelo WhatsApp</b><br>Envia as mensagens e arquivos para cada motorista.</div></div>", unsafe_allow_html=True)
             with col_env3:
-                st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 3</div><div class='of-card-subtitle'><b>Baixar arquivos</b><br>Baixe a planilha ou gere os arquivos para integração.</div></div>", unsafe_allow_html=True)
+                st.markdown("<div class='of-card'><div class='of-card-title'>Etapa 3</div><div class='of-card-subtitle'><b>Baixar arquivos</b><br>Baixa a planilha ou gera os arquivos para integração.</div></div>", unsafe_allow_html=True)
 
             col_cmd1, col_cmd2, col_cmd3 = st.columns([1, 1, 1])
 
@@ -10864,13 +12460,25 @@ elif menu == "🔬 Triagem":
                                                 raise ValueError("Nenhum pedido selecionado foi localizado na planilha.")
                                             aba.batch_update(updates)
                                                 
-                                        despachar_para_appsheet([{
-                                            'PEDIDO': id_romaneio, 'MOTORISTA': motorista_escolhido,
-                                            'ENDERECO': "Lote Hub", 'NUMERO': f"{len(p_ids_sel)} V",
-                                            'BAIRRO': tomadores_unicos[0], 'CIDADE': sel_lista_full[0].get('CIDADE', ''),
-                                            'CEP': "---", 'LABORATORIO': f"Lote {len(sel_lista_full)}",
-                                            'TOMADOR': tomadores_unicos[0], 'ROMANEIO': id_romaneio
-                                        }])
+                                        if cliente_usa_afericao_temperatura(tomadores_unicos[0]):
+                                            tarefas_soluttio = tarefas_individuais_romaneio(
+                                                sel_lista_full,
+                                                motorista_escolhido,
+                                                id_romaneio,
+                                                "Lote Hub",
+                                            )
+                                            if not atualizar_tarefas_individuais_appsheet(tarefas_soluttio):
+                                                raise RuntimeError(
+                                                    "Não foi possível preparar uma tarefa individual por pedido SOLUTTIO."
+                                                )
+                                        else:
+                                            despachar_para_appsheet([{
+                                                'PEDIDO': id_romaneio, 'MOTORISTA': motorista_escolhido,
+                                                'ENDERECO': "Lote Hub", 'NUMERO': f"{len(p_ids_sel)} V",
+                                                'BAIRRO': tomadores_unicos[0], 'CIDADE': sel_lista_full[0].get('CIDADE', ''),
+                                                'CEP': "---", 'LABORATORIO': f"Lote {len(sel_lista_full)}",
+                                                'TOMADOR': tomadores_unicos[0], 'ROMANEIO': id_romaneio
+                                            }])
                                                 
                                         pdf_bytes = gerar_pdf_romaneio(id_romaneio, data_despacho, motorista_escolhido, sel_lista_full)
                                                 
@@ -11042,18 +12650,31 @@ elif menu == "🔬 Triagem":
                         aba.batch_update(updates)
 
                         tomador = str(volumes_recebidos[0].get('TOMADOR', 'CONTRAPROVA'))
-                        despachar_para_appsheet([{
-                            'PEDIDO': id_romaneio,
-                            'MOTORISTA': motorista_final,
-                            'ENDERECO': 'Lote Hub Niterói',
-                            'NUMERO': f"{len(volumes_recebidos)} V",
-                            'BAIRRO': tomador,
-                            'CIDADE': 'NITEROI',
-                            'CEP': '---',
-                            'LABORATORIO': f"Lote Transbordo {len(volumes_recebidos)}",
-                            'TOMADOR': tomador,
-                            'ROMANEIO': id_romaneio,
-                        }])
+                        if cliente_usa_afericao_temperatura(tomador):
+                            tarefas_soluttio = tarefas_individuais_romaneio(
+                                volumes_recebidos,
+                                motorista_final,
+                                id_romaneio,
+                                'Lote Hub Niterói',
+                                cidade='NITEROI',
+                            )
+                            if not atualizar_tarefas_individuais_appsheet(tarefas_soluttio):
+                                raise RuntimeError(
+                                    "Não foi possível preparar uma tarefa individual por pedido SOLUTTIO."
+                                )
+                        else:
+                            despachar_para_appsheet([{
+                                'PEDIDO': id_romaneio,
+                                'MOTORISTA': motorista_final,
+                                'ENDERECO': 'Lote Hub Niterói',
+                                'NUMERO': f"{len(volumes_recebidos)} V",
+                                'BAIRRO': tomador,
+                                'CIDADE': 'NITEROI',
+                                'CEP': '---',
+                                'LABORATORIO': f"Lote Transbordo {len(volumes_recebidos)}",
+                                'TOMADOR': tomador,
+                                'ROMANEIO': id_romaneio,
+                            }])
 
                         st.session_state.romaneio_pdf = gerar_pdf_romaneio(
                             id_romaneio,
