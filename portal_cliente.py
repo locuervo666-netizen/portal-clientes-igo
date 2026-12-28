@@ -34,6 +34,7 @@ LOGOS_POR_TOMADOR = {
     "INNOVATOX": "https://i.postimg.cc/W18xqdfR/innovatox.jpg",
     "SOUZA CRUZ": "https://i.postimg.cc/BQbDdNjR/BAT.png",
     "LOGISTICACONTRAPROVA": "https://i.postimg.cc/KvQGzV8R/contraprova.png",
+    "SOLUTTIO": "https://i.postimg.cc/1z90JtkS/logo-color.webp",
 }
 
 
@@ -1013,6 +1014,26 @@ def normalizar_chave_cliente(valor):
     chave = str(valor).strip().upper()
     return chave if chave in CLIENTES_CONFIG else None
 
+
+def cliente_usa_afericao_temperatura(tomador):
+    chave = re.sub(r"[^A-Z0-9]", "", str(tomador or "").upper())
+    return "SOLUTTIO" in chave
+
+
+def garantir_colunas_planilha(aba, colunas):
+    cabecalhos = aba.row_values(1)
+    if not cabecalhos:
+        raise ValueError(f"A aba {aba.title} não possui cabeçalho.")
+
+    novas_colunas = [coluna for coluna in colunas if coluna not in cabecalhos]
+    if novas_colunas:
+        cabecalhos.extend(novas_colunas)
+        if len(cabecalhos) > aba.col_count:
+            aba.add_cols(len(cabecalhos) - aba.col_count)
+        aba.update("A1", [cabecalhos])
+    return cabecalhos
+
+
 # =======================================================
 # 🔗 2. MOTOR DE DADOS
 # =======================================================
@@ -1148,9 +1169,12 @@ def carregar_dados_nuvem(cliente_filtro):
                     cols_to_extract = ['PEDIDO']
                     if 'STATUS'       in df_app.columns: cols_to_extract.append('STATUS')
                     if 'OBSERVACOES'  in df_app.columns: cols_to_extract.append('OBSERVACOES')
+                    if 'MOTIVO_FRUSTRADA' in df_app.columns: cols_to_extract.append('MOTIVO_FRUSTRADA')
                     if 'FOTO'         in df_app.columns: cols_to_extract.append('FOTO')
                     if 'FOTO_COLETA'  in df_app.columns: cols_to_extract.append('FOTO_COLETA')
                     if 'FOTO_ENTREGA' in df_app.columns: cols_to_extract.append('FOTO_ENTREGA')
+                    if 'TEMPERATURA_COLETA' in df_app.columns: cols_to_extract.append('TEMPERATURA_COLETA')
+                    if 'TEMPERATURA_ENTREGA' in df_app.columns: cols_to_extract.append('TEMPERATURA_ENTREGA')
                     if 'DATA'         in df_app.columns: cols_to_extract.append('DATA')
                     if 'DATA_ENTREGA' in df_app.columns: cols_to_extract.append('DATA_ENTREGA')
                     if 'RECEBEDOR'    in df_app.columns: cols_to_extract.append('RECEBEDOR')
@@ -1176,13 +1200,17 @@ def carregar_dados_nuvem(cliente_filtro):
                     
                     cols_to_extract = list(set(cols_to_extract))
                     df_app_clean = df_app[cols_to_extract].copy()
+                    df_app_clean['PEDIDO'] = df_app_clean['PEDIDO'].astype(str).str.strip()
 
                     rename_dict = {
                         'STATUS': 'A_ST',
                         'OBSERVACOES': 'A_OB',
+                        'MOTIVO_FRUSTRADA': 'A_MOTIVO_FRUSTRADA',
                         'FOTO': 'A_FO',
                         'FOTO_COLETA': 'A_FOTO_COL',
                         'FOTO_ENTREGA': 'A_FOTO_ENT',
+                        'TEMPERATURA_COLETA': 'A_TEMP_COLETA',
+                        'TEMPERATURA_ENTREGA': 'A_TEMP_ENTREGA',
                         'DATA': 'A_DT',
                         'DATA_ENTREGA': 'A_DT_ENTREGA',
                         'RECEBEDOR': 'A_REC',
@@ -1226,6 +1254,29 @@ def carregar_dados_nuvem(cliente_filtro):
                                 foto_entrega_por_pedido
                             ).combine_first(df_app_clean['A_FOTO_ENT'])
 
+                    for coluna_temperatura in ['A_TEMP_COLETA', 'A_TEMP_ENTREGA']:
+                        if coluna_temperatura not in df_app_clean.columns:
+                            continue
+                        temperaturas = df_app_clean[['PEDIDO', coluna_temperatura]].copy()
+                        temperaturas[coluna_temperatura] = (
+                            temperaturas[coluna_temperatura].astype(str).str.strip()
+                        )
+                        temperaturas = temperaturas[
+                            temperaturas[coluna_temperatura].notna()
+                            & ~temperaturas[coluna_temperatura].str.upper().isin(
+                                ['', 'NAN', 'NONE', '<NA>']
+                            )
+                        ]
+                        if not temperaturas.empty:
+                            temperatura_por_pedido = temperaturas.drop_duplicates(
+                                subset=['PEDIDO'], keep='last'
+                            ).set_index('PEDIDO')[coluna_temperatura]
+                            df_app_clean[coluna_temperatura] = (
+                                df_app_clean['PEDIDO']
+                                .map(temperatura_por_pedido)
+                                .combine_first(df_app_clean[coluna_temperatura])
+                            )
+
                     df_app_clean.drop_duplicates(subset=['PEDIDO'], keep='last', inplace=True)
                     rom_mask = df_app_clean['PEDIDO'].map(normalizar_chave_romaneio).str.startswith('ROM', na=False)
                     rom_dict = {
@@ -1235,6 +1286,14 @@ def carregar_dados_nuvem(cliente_filtro):
 
                     df['PEDIDO'] = df['PEDIDO'].astype(str).str.strip()
                     df = pd.merge(df, df_app_clean, on='PEDIDO', how='left')
+                    for coluna_app, coluna_portal in (
+                        ('A_TEMP_COLETA', 'TEMPERATURA_COLETA'),
+                        ('A_TEMP_ENTREGA', 'TEMPERATURA_ENTREGA'),
+                    ):
+                        if coluna_app in df.columns:
+                            df[coluna_portal] = df[coluna_app].fillna('')
+                        else:
+                            df[coluna_portal] = ''
 
                     df['MOTORISTA_COLETA_ID'] = df['PEDIDO'].map(mot_coleta_dict).fillna(df['A_MOTORISTA'] if 'A_MOTORISTA' in df.columns else '')
                     df['MOTORISTA_ENTREGA_ID'] = df['PEDIDO'].map(mot_entrega_dict).fillna('')
@@ -1259,6 +1318,8 @@ def carregar_dados_nuvem(cliente_filtro):
 
                     df['RECEBEDOR_FINAL'] = df.apply(lambda r: get_app_val(r, 'A_REC'), axis=1)
                     df['OBS_APP_FINAL']   = df.apply(lambda r: get_app_val(r, 'A_OB'), axis=1)
+                    df['MOTIVO_FRUSTRADA_FINAL'] = df.apply(
+                        lambda r: get_app_val(r, 'A_MOTIVO_FRUSTRADA'), axis=1)
                     df['CONTATO_FINAL']   = df.apply(lambda r: get_app_val(r, 'A_CONTATO'), axis=1)
                     df['HORA_APP_FINAL']  = df.apply(lambda r: get_app_val(r, 'A_HORA_STATUS'), axis=1)
 
@@ -1335,6 +1396,9 @@ def carregar_dados_nuvem(cliente_filtro):
                         return s_db
 
                     df['STATUS_RESOLVIDO'] = df.apply(get_true_status_portal, axis=1)
+                    mask_frustrada = df['STATUS_RESOLVIDO'].astype(str).str.upper().eq('FRUSTRADA')
+                    df.loc[mask_frustrada, 'FOTO_COLETA'] = df.loc[
+                        mask_frustrada, 'A_FOTO_COL'].fillna("")
 
                     def get_true_data_entrega_portal(row):
                         s_final = str(row.get('STATUS_RESOLVIDO', '')).upper()
@@ -1369,10 +1433,14 @@ def carregar_dados_nuvem(cliente_filtro):
                 df['FOTO_FINAL'] = ""
                 df['FOTO_COLETA'] = ""
                 df['FOTO_ENTREGA'] = ""
+                df['TEMPERATURA_COLETA'] = ""
+                df['TEMPERATURA_ENTREGA'] = ""
 
             if 'DATA' in df.columns:
                 # 🔥 CORREÇÃO DA DATA APLICADA AQUI 🔥
-                df['DATA_OBJ'] = pd.to_datetime(df['DATA'], dayfirst=True, errors='coerce').dt.date
+                df['DATA_OBJ'] = pd.to_datetime(
+                    df['DATA'], dayfirst=True, errors='coerce'
+                ).dt.normalize()
 
             # 🔐 BLINDAGEM FINAL: garante isolamento por TOMADOR mesmo em fallback
             if 'TOMADOR' in df.columns and cliente_filtro != "TODOS":
@@ -1569,6 +1637,11 @@ def get_st(row):
     if 'PROBLEMA'   in s: return '🚨 Ocorrência'
     return '⏳ Pendente'
 
+def status_frustrada(row):
+    status = str(row.get('STATUS_RESOLVIDO', '')).upper()
+    display = str(row.get('STATUS_DISPLAY', '')).upper()
+    return 'FRUSTRADA' in status or 'FRUSTRADA' in display or 'INSUCESSO' in display
+
 def get_detalhes(row):
     obs_master = str(row.get('OBSERVACOES', '')).strip()
     obs_app    = str(row.get('OBS_APP_FINAL', '')).strip()
@@ -1583,6 +1656,30 @@ def get_detalhes(row):
         dt_curta = dt_efetiva[:5] 
 
     str_coleta = f"Coletado às {hora}" if hora else ""
+
+    if status_frustrada(row):
+        motivo = str(row.get('MOTIVO_FRUSTRADA_FINAL', '')).strip()
+        if motivo.upper() in ('NAN', 'NONE', '<NA>'):
+            motivo = ""
+        obs_limpa_app = re.sub(r'\[COLETA:.*?\]\s*-?\s*', '', obs_app, flags=re.IGNORECASE).strip()
+        obs_limpa_master = re.sub(r'\[COLETA:.*?\]\s*-?\s*', '', obs_master, flags=re.IGNORECASE).strip()
+        if obs_limpa_app.upper() in ('NAN', 'NONE', '<NA>'):
+            obs_limpa_app = ""
+        if obs_limpa_master.upper() in ('NAN', 'NONE', '<NA>'):
+            obs_limpa_master = ""
+        if contato.upper() in ('NAN', 'NONE', '<NA>'):
+            contato = ""
+
+        linhas = [f"Motivo: {motivo}"] if motivo else []
+        observacao = obs_limpa_app or obs_limpa_master
+        if observacao and observacao.casefold() != motivo.casefold():
+            rotulo = "Descrição" if obs_limpa_app else "Observação"
+            linhas.append(f"{rotulo}: {observacao}")
+        if contato and contato.casefold() not in (motivo.casefold(), observacao.casefold()):
+            linhas.append(f"Informante: {contato}")
+        if hora and hora.upper() not in ('NAN', 'NONE', '<NA>'):
+            linhas.append(f"Horário: {hora}")
+        return '\n'.join(linhas) if linhas else "-"
 
     if 'ENTREGUE' in status:
         rec_final = recebedor if recebedor else contato if contato else ""
@@ -1694,7 +1791,7 @@ def get_status_color(status_str):
     s = str(status_str).upper()
     if "ENTREGUE" in s:
         return MODAL_COLORS["entregue"]
-    if any(x in s for x in ["FRUSTRADA", "PROBLEMA", "CANCELADO", "ATRASADO", "RECUSA"]):
+    if any(x in s for x in ["FRUSTRADA", "INSUCESSO", "PROBLEMA", "CANCELADO", "ATRASADO", "RECUSA"]):
         return MODAL_COLORS["erro"]
     if "COLETADO" in s or "ROTA" in s:
         return MODAL_COLORS["coletado"]
@@ -1761,7 +1858,7 @@ def render_header_status(pedido_data, status):
     """Renderiza cabeçalho com pedido e barra de status"""
     cor = get_status_color(status)
     step = get_progress_step(status)
-    cor_barra = MODAL_COLORS["barra_ok"] if step == 4 else (MODAL_COLORS["barra_erro"] if step == 1 and "FRUSTRADA" in status else MODAL_COLORS["barra_default"])
+    cor_barra = MODAL_COLORS["barra_ok"] if step == 4 else (MODAL_COLORS["barra_erro"] if step == 1 and status_frustrada(pedido_data) else MODAL_COLORS["barra_default"])
     
     # Cabeçalho
     c_h1, c_h2 = st.columns([3, 1])
@@ -1822,7 +1919,7 @@ def render_timeline(pedido_data, status):
         return f"<p style='margin:2px 0 12px 0;font-size:13px;color:#334155;'>📦 Coleta: <b>{pedido_data.get('DATA', '---')}{hora_coleta_str}</b><br>✅ Entrega: <b>{data_efetiva}{hora_entrega_str}</b> {selo_prazo}</p>"
     elif any(x in s for x in ["COLETADO", "ROTA"]):
         return f"<p style='margin:2px 0 12px 0;font-size:13px;color:#334155;'>📦 Coleta: <b>{pedido_data.get('DATA', '---')}{hora_coleta_str}</b><br>⏳ Entrega: <i>Em trânsito para o destino...</i></p>"
-    elif any(x in s for x in ["FRUSTRADA", "PROBLEMA"]):
+    elif any(x in s for x in ["FRUSTRADA", "INSUCESSO", "PROBLEMA"]):
         return f"<p style='margin:2px 0 12px 0;font-size:13px;color:#334155;'>📦 Coleta: <b>{pedido_data.get('DATA', '---')}{hora_coleta_str}</b><br><span style='color:#ef4444;'>❌ Tentativa: <b>{data_efetiva}{hora_entrega_str}</b></span></p>"
     else:
         return "<p style='margin:2px 0 12px 0;font-size:13px;color:#334155;'>⏳ Coleta aguardando atualização operacional.</p>"
@@ -1941,6 +2038,10 @@ def render_tab_dados_principais(pedido_data, status):
     """Dados principais da operação, sem métricas históricas."""
     # Mostra apenas o prazo desta operação, sem recalcular percentuais do ponto.
     data_limite = limpar_valor(pedido_data.get('DATA_LIMITE', '---'), "Não definida")
+    condicao_transporte = limpar_valor(pedido_data.get('CONDICAO_TRANSPORTE', ''))
+
+    if condicao_transporte:
+        st.info(f"🌡️ **Condição de transporte:** {condicao_transporte}")
 
     with st.container(border=True):
         st.markdown("<p style='" + MODAL_STYLES['header'] + "'>🎯 Prazo da Operação</p>", unsafe_allow_html=True)
@@ -1983,6 +2084,30 @@ def render_tab_comprovantes(pedido_data, status):
     """ABA 2: Comprovantes de coleta ou canhoto genérico."""
     foto_coleta = tratar_foto(limpar_valor(pedido_data.get('FOTO_COLETA', '')))
     foto_gen = limpar_valor(pedido_data.get('COMPROVANTE', ''))
+
+    if status_frustrada(pedido_data):
+        foto_original = limpar_valor(pedido_data.get('FOTO_FINAL', '')) or foto_gen or foto_coleta
+        foto_operacao = tratar_foto(foto_original)
+        if not foto_operacao.startswith("http"):
+            st.warning("📷 Nenhuma foto da operação foi anexada.")
+            return
+        identificada = re.search(
+            r'(?:^|[/=])grid_frustrada_[0-9a-f]{32}\.(?:jpg|png)(?:$|[&#?])',
+            urllib.parse.unquote(foto_original), flags=re.IGNORECASE,
+        )
+        titulo = "Foto da ocorrência" if identificada else "Foto da operação"
+        st.markdown("<p style='" + MODAL_STYLES['header'] + f"'>📸 {titulo}</p>", unsafe_allow_html=True)
+        _, centro, _ = st.columns([1, 2, 1])
+        with centro:
+            st.image(foto_operacao, use_container_width=True, caption=titulo)
+            st.link_button("🔍 Visualizar / Salvar Foto", foto_operacao, use_container_width=True)
+        if foto_coleta.startswith("http") and foto_coleta != foto_operacao:
+            st.markdown("<p style='" + MODAL_STYLES['header'] + "'>📸 Comprovante de Coleta</p>", unsafe_allow_html=True)
+            _, centro, _ = st.columns([1, 2, 1])
+            with centro:
+                st.image(foto_coleta, use_container_width=True, caption="Foto da coleta")
+                st.link_button("🔍 Visualizar / Salvar Coleta", foto_coleta, use_container_width=True)
+        return
     
     if foto_coleta and foto_coleta.startswith("http"):
         st.markdown("<p style='" + MODAL_STYLES['header'] + "'>📸 Comprovante de Coleta</p>", unsafe_allow_html=True)
@@ -2041,9 +2166,13 @@ def render_tab_observacoes(pedido_data, status):
     
     # Resgata a hora que o status/observação foi registrado no AppSheet
     hora = limpar_valor(pedido_data.get('HORA_LIMPA', ''))
-    rodape_hora = f"\n\n---\n**🕒 Horário do Registro:** {hora}" if hora else ""
+    rodape_hora = f"\n\n---\n**🕒 Horário do Registro:** {hora}" if hora and not status_frustrada(pedido_data) else ""
     
-    if any(x in status for x in ["FRUSTRADA", "PROBLEMA", "CANCELADO"]):
+    if status_frustrada(pedido_data):
+        with st.container(border=True):
+            detalhes = str(pedido_data.get('DETALHES', '-')).replace('\n', '  \n')
+            st.error(f"**⚠️ Detalhes da Ocorrência**\n\n{detalhes}{rodape_hora}")
+    elif any(x in status for x in ["FRUSTRADA", "PROBLEMA", "CANCELADO"]):
         with st.container(border=True):
             st.error(f"**⚠️ Motivo da Ocorrência**\n\n{pedido_data.get('DETALHES', 'Motivo não informado no aplicativo.')}{rodape_hora}")
     else:
@@ -2074,7 +2203,8 @@ def modal_detalhes_pedido(pedido_data):
     
     foto_entrega = tratar_foto(limpar_valor(pedido_data.get('FOTO_ENTREGA', '')))
     possui_foto_entrega = foto_entrega.startswith("http")
-    secoes = ["📋 Dados", "📷 Coleta"]
+    secao_foto = "📷 Anexo" if status_frustrada(pedido_data) else "📷 Coleta"
+    secoes = ["📋 Dados", secao_foto]
     if possui_foto_entrega:
         secoes.append("✅ Entrega")
     secoes.append("⚠️ Observações")
@@ -2100,7 +2230,7 @@ def modal_detalhes_pedido(pedido_data):
     if secao_atual == "📋 Dados":
         st.markdown("<br>", unsafe_allow_html=True)
         render_tab_dados_principais(pedido_data, status)
-    elif secao_atual == "📷 Coleta":
+    elif secao_atual == secao_foto:
         st.markdown("<br>", unsafe_allow_html=True)
         render_tab_comprovantes(pedido_data, status)
     elif secao_atual == "✅ Entrega":
@@ -2410,8 +2540,166 @@ else:
                     st.session_state.portal_aprovacoes_pendentes.remove(pedido)
                     st.rerun()
 
+    mensagem_primeiro_pedido = st.session_state.pop(
+        "portal_primeiro_pedido_sucesso", None
+    )
+    if mensagem_primeiro_pedido:
+        st.success(mensagem_primeiro_pedido)
+
     if df_cliente.empty:
-        st.info("Aguardando novas informações do Torre de Controle na base de dados...")
+        st.info(
+            f"Ainda não há pedidos registrados para {conf['filtro']}. "
+            "Você já pode solicitar a primeira coleta abaixo."
+        )
+        tab_sem_pedidos, tab_primeira_coleta = st.tabs([
+            "📊 Meus Pedidos e Monitoramento",
+            "➕ Solicitar Nova Coleta",
+        ])
+
+        with tab_sem_pedidos:
+            st.caption("Os pedidos aparecerão aqui após serem registrados e aprovados.")
+
+        with tab_primeira_coleta:
+            df_locais = carregar_base_locais()
+            if df_locais.empty:
+                st.warning("O banco de dados de locais de coleta ainda não foi sincronizado.")
+            else:
+                df_cli_locais = df_locais[
+                    df_locais['TOMADOR'].astype(str).str.upper().str.strip()
+                    == nome_tomador_oficial.upper().strip()
+                ]
+                if df_cli_locais.empty:
+                    st.warning(
+                        f"Nenhum ponto de coleta está cadastrado para {nome_tomador_oficial}. "
+                        "Solicite à equipe que cadastre o local antes de pedir a coleta."
+                    )
+                else:
+                    st.markdown("### ➕ Solicite sua primeira coleta")
+                    lista_labs = sorted(
+                        df_cli_locais['LABORATORIO'].dropna().astype(str).unique().tolist()
+                    )
+                    col_lab, col_data = st.columns([1.5, 1])
+                    with col_lab:
+                        lab_primeiro_pedido = st.selectbox(
+                            "📍 Ponto de Coleta",
+                            ["Selecione..."] + lista_labs,
+                            key="primeiro_pedido_lab",
+                        )
+
+                    data_minima = datetime.now(FUSO_BR).date() + timedelta(days=1)
+                    while data_minima.weekday() >= 5:
+                        data_minima += timedelta(days=1)
+                    with col_data:
+                        data_primeiro_pedido = st.date_input(
+                            "📅 Data Desejada",
+                            min_value=data_minima,
+                            value=data_minima,
+                            format="DD/MM/YYYY",
+                            key="primeiro_pedido_data",
+                        )
+
+                    condicao_primeiro_pedido = ""
+                    if cliente_usa_afericao_temperatura(nome_tomador_oficial):
+                        condicao_primeiro_pedido = st.selectbox(
+                            "🌡️ Condição de transporte",
+                            ["Selecione...", "Ambiente", "Refrigerado", "Congelado"],
+                            key="primeiro_pedido_condicao",
+                            help="A aferição de temperatura será registrada na coleta e na entrega.",
+                        )
+
+                    observacao_primeiro_pedido = st.text_area(
+                        "Observações (opcional)",
+                        placeholder="Inclua instruções úteis para a coleta.",
+                        key="primeiro_pedido_observacao",
+                    )
+
+                    if st.button(
+                        "🚀 Enviar Solicitação",
+                        type="primary",
+                        use_container_width=True,
+                        key="btn_enviar_primeiro_pedido",
+                    ):
+                        if lab_primeiro_pedido == "Selecione...":
+                            st.error("Selecione um ponto de coleta antes de continuar.")
+                        elif (
+                            cliente_usa_afericao_temperatura(nome_tomador_oficial)
+                            and condicao_primeiro_pedido == "Selecione..."
+                        ):
+                            st.error("Selecione a condição de transporte deste pedido.")
+                        elif data_primeiro_pedido.weekday() >= 5:
+                            st.error("Coletas não são realizadas aos finais de semana.")
+                        else:
+                            try:
+                                gc = conectar_banco_seguro()
+                                if gc is None:
+                                    raise RuntimeError("Não foi possível conectar à base de dados.")
+                                planilha = gc.open("DB_IGO_Logistica")
+                                aba_m = planilha.worksheet("Memoria_Sistema")
+                                colunas_temperatura = (
+                                    ["CONDICAO_TRANSPORTE", "TEMP_MINIMA", "TEMP_MAXIMA"]
+                                    if cliente_usa_afericao_temperatura(nome_tomador_oficial)
+                                    else []
+                                )
+                                cabecalhos = garantir_colunas_planilha(
+                                    aba_m, colunas_temperatura
+                                )
+                                dados_m = aba_m.get_all_values()
+                                if not dados_m or len(dados_m[0]) != len(cabecalhos):
+                                    raise ValueError(
+                                        "Não foi possível ler o cabeçalho de Memoria_Sistema."
+                                    )
+                                df_m = pd.DataFrame(
+                                    dados_m[1:], columns=dados_m[0]
+                                )
+                                data_formatada = data_primeiro_pedido.strftime("%d/%m/%Y")
+                                local_data = df_cli_locais[
+                                    df_cli_locais['LABORATORIO'].astype(str)
+                                    == lab_primeiro_pedido
+                                ].iloc[0]
+                                duplicados = df_m[
+                                    (df_m['TOMADOR'].astype(str).str.upper().str.strip()
+                                     == nome_tomador_oficial.upper().strip())
+                                    & (df_m['LABORATORIO'].astype(str)
+                                       == str(local_data['LABORATORIO']))
+                                    & (df_m['DATA'].astype(str) == data_formatada)
+                                    & (df_m['STATUS'].astype(str).str.upper().str.strip()
+                                       == "AGUARDANDO APROVAÇÃO")
+                                ]
+                                if not duplicados.empty:
+                                    st.warning(
+                                        "Já existe uma solicitação para este local e data aguardando aprovação."
+                                    )
+                                else:
+                                    proximo_id = obter_proximo_id(df_m)
+                                    novo_pedido = {
+                                        "DATA": data_formatada,
+                                        "PEDIDO": str(proximo_id),
+                                        "TOMADOR": nome_tomador_oficial,
+                                        "LABORATORIO": local_data["LABORATORIO"],
+                                        "CNPJ": local_data.get("CNPJ", ""),
+                                        "ENDERECO": local_data.get("ENDERECO", ""),
+                                        "NUMERO": local_data.get("NUMERO", ""),
+                                        "BAIRRO": local_data.get("BAIRRO", ""),
+                                        "CIDADE": local_data.get("CIDADE", ""),
+                                        "UF": local_data.get("UF", ""),
+                                        "CEP": local_data.get("CEP", ""),
+                                        "STATUS": "AGUARDANDO APROVAÇÃO",
+                                        "OBSERVACOES": observacao_primeiro_pedido,
+                                        "CONDICAO_TRANSPORTE": condicao_primeiro_pedido,
+                                        "TEMP_MINIMA": "",
+                                        "TEMP_MAXIMA": "",
+                                    }
+                                    aba_m.append_row(
+                                        [novo_pedido.get(coluna, "") for coluna in cabecalhos],
+                                        value_input_option="USER_ENTERED",
+                                    )
+                                    carregar_dados_nuvem.clear()
+                                    st.session_state.portal_primeiro_pedido_sucesso = (
+                                        f"Solicitação #{proximo_id} enviada e aguardando aprovação."
+                                    )
+                                    st.rerun()
+                            except Exception as e:
+                                st.error(f"Erro ao registrar a solicitação: {e}")
     else:
         df_cliente['STATUS_DISPLAY'] = df_cliente.apply(get_st, axis=1)
         df_cliente['DETALHES'] = df_cliente.apply(get_detalhes, axis=1)
@@ -2437,18 +2725,26 @@ else:
                     )
 
                 df_f = df_cliente.copy()
+                hoje_timestamp = pd.Timestamp(hoje_br)
                 
                 if isinstance(datas_sel, (tuple, list)) and len(datas_sel) == 2:
-                    df_f = df_f[(df_f['DATA_OBJ'] >= datas_sel[0]) & (df_f['DATA_OBJ'] <= datas_sel[1])]
+                    data_inicio = pd.Timestamp(datas_sel[0])
+                    data_fim = pd.Timestamp(datas_sel[1])
+                    df_f = df_f[
+                        (df_f['DATA_OBJ'] >= data_inicio)
+                        & (df_f['DATA_OBJ'] <= data_fim)
+                    ]
                 
                 if cidades_sel:
                     df_f = df_f[df_f['CIDADE'].isin(cidades_sel)]
 
-                df_f['DT_LIMITE_OBJ'] = pd.to_datetime(df_f['DATA_LIMITE'], format='%d/%m/%Y', errors='coerce').dt.date
+                df_f['DT_LIMITE_OBJ'] = pd.to_datetime(
+                    df_f['DATA_LIMITE'], format='%d/%m/%Y', errors='coerce'
+                ).dt.normalize()
 
                 mask_atrasado = (
                     (~df_f['STATUS_DISPLAY'].str.contains('Entregue|Insucesso|Cancelado|Aguardando|Recusado|Ocorrência', case=False, na=False)) &
-                    (df_f['DT_LIMITE_OBJ'] < hoje_br) &
+                    (df_f['DT_LIMITE_OBJ'] < hoje_timestamp) &
                     (df_f['DT_LIMITE_OBJ'].notnull())
                 )
                 df_f.loc[mask_atrasado, 'STATUS_DISPLAY'] = df_f.loc[mask_atrasado, 'STATUS_DISPLAY'] + ' 🚨 ATRASADO'
@@ -2460,7 +2756,7 @@ else:
                     "COLETADO":   len(df_f[df_f['STATUS_DISPLAY'].str.contains('Coletado|Rota', case=False, na=False)]),
                     "PENDENTE":   len(df_f[df_f['STATUS_DISPLAY'].str.contains('Pendente', case=False, na=False)]),
                     "Aguardando": len(df_f[df_f['STATUS_DISPLAY'].str.contains('Aguardando', case=False)]),
-                    "HOJE":       len(df_f[df_f['DATA_OBJ'] == hoje_br]),
+                    "HOJE":       len(df_f[df_f['DATA_OBJ'] == hoje_timestamp]),
                 }
 
                 st.markdown("<div class='kpi-deck-shell'>", unsafe_allow_html=True)
@@ -2513,7 +2809,7 @@ else:
                 """, unsafe_allow_html=True)
                 st.markdown("</div>", unsafe_allow_html=True)
 
-                df_h = df_f[df_f['DATA_OBJ'] == hoje_br]
+                df_h = df_f[df_f['DATA_OBJ'] == hoje_timestamp]
                 if not df_h.empty:
                     n_fim = len(df_h[df_h['STATUS_DISPLAY'].str.contains('Entregue|Insucesso|Ocorrência|Cancelado|Recusado|Coletado|Em Transferência', case=False, na=False)])
                     n_tot  = len(df_h)
@@ -2599,7 +2895,7 @@ Pedidos movimentados hoje
                 
                 if st.session_state.filtro_kpi != "TODOS":
                     if st.session_state.filtro_kpi == "HOJE":
-                        df_grid = df_grid[df_grid['DATA_OBJ'] == hoje_br]
+                        df_grid = df_grid[df_grid['DATA_OBJ'] == hoje_timestamp]
                     elif st.session_state.filtro_kpi == "PENDENTE":
                         df_grid = df_grid[df_grid['STATUS_DISPLAY'].str.contains('Pendente', case=False, na=False)]
                     elif st.session_state.filtro_kpi == "COLETADO":
@@ -2649,12 +2945,17 @@ Pedidos movimentados hoje
                     for col in df_final.columns:
                         df_final[col] = df_final[col].astype(str).replace(["nan", "NaN", "None", "none", "<NA>", "NaT"], "")
 
-                    # DETALHES RETIRADO DA LISTA VISÍVEL DA GRID (Isso garante que ela fique escondida na tabela e vá apenas para o Pop-up)
                     colunas_visiveis = [
-                        'DATA', 'PEDIDO', 'LABORATORIO', 'BAIRRO', 'CIDADE_UF',
+                        'DATA', 'PEDIDO', 'LABORATORIO', 'CONDICAO_TRANSPORTE', 'BAIRRO', 'CIDADE_UF',
                         'DATA_LIMITE', 'DATA_EFETIVA', 'STATUS_DISPLAY',
-                        'COMPROVANTE', 'ACAO'
+                        'COMPROVANTE', 'DETALHES', 'ACAO'
                     ]
+
+                    if cliente_usa_afericao_temperatura(nome_tomador_oficial):
+                        colunas_visiveis[4:4] = [
+                            'TEMPERATURA_COLETA',
+                            'TEMPERATURA_ENTREGA',
+                        ]
 
                     if st.session_state.cliente == "LOGISTICA.LABEST":
                         colunas_visiveis.insert(3, 'CNPJ')
@@ -2756,6 +3057,7 @@ Pedidos movimentados hoje
                     gb = GridOptionsBuilder.from_dataframe(df_final[colunas_visiveis])
                     gb.configure_pagination(paginationAutoPageSize=False, paginationPageSize=50)
                     gb.configure_default_column(resizable=True, filterable=True, sortable=True)
+                    gb.configure_grid_options(enableBrowserTooltips=True)
 
                     gb.configure_selection(
                         selection_mode="single", 
@@ -2771,6 +3073,76 @@ Pedidos movimentados hoje
                     gb.configure_column("PEDIDO", header_name="📦 Pedido", width=120)
                     gb.configure_column("DATA", header_name="📅 Data Coleta", width=130)
                     gb.configure_column("LABORATORIO", header_name="🔬 Ponto de Coleta")
+                    if "CONDICAO_TRANSPORTE" in colunas_visiveis:
+                        if cliente_usa_afericao_temperatura(nome_tomador_oficial):
+                            transporte_renderer = JsCode("""
+                            class CondicaoTransporteRenderer {
+                              init(params) {
+                                const valor = String(params.value || '').trim();
+                                const normalizado = valor.normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toUpperCase();
+                                let emoji = '';
+                                if (normalizado.includes('AMBIENTE')) emoji = '🌤️';
+                                else if (normalizado.includes('REFRIGERADO')) emoji = '❄️';
+                                else if (normalizado.includes('CONGELADO')) emoji = '🧊';
+                                this.eGui = document.createElement('span');
+                                this.eGui.textContent = emoji ? `${emoji} ${valor}` : valor;
+                              }
+                              getGui() { return this.eGui; }
+                            }
+                            """)
+                            gb.configure_column(
+                                "CONDICAO_TRANSPORTE",
+                                header_name="🌡️ Transporte",
+                                width=155,
+                                cellRenderer=transporte_renderer,
+                            )
+                        else:
+                            gb.configure_column(
+                                "CONDICAO_TRANSPORTE",
+                                header_name="🌡️ Transporte",
+                                width=145,
+                            )
+
+                    temperatura_cell_style = JsCode("""
+                    function(params) {
+                      const valor = String(params.value ?? '').trim();
+                      const temperatura = Number(valor.replace(',', '.'));
+                      if (!valor || !Number.isFinite(temperatura)) return {};
+
+                      const condicao = String(params.data.CONDICAO_TRANSPORTE ?? '')
+                        .normalize('NFD')
+                        .replace(/[\\u0300-\\u036f]/g, '')
+                        .toUpperCase();
+                      let dentroDaFaixa;
+                      if (condicao.includes('REFRIGERADO')) {
+                        dentroDaFaixa = temperatura >= 2 && temperatura <= 8;
+                      } else if (condicao.includes('AMBIENTE')) {
+                        dentroDaFaixa = temperatura >= 15 && temperatura <= 30;
+                      } else if (condicao.includes('CONGELADO')) {
+                        dentroDaFaixa = temperatura <= -20;
+                      } else {
+                        return {};
+                      }
+
+                      return dentroDaFaixa
+                        ? { backgroundColor: '#DCFCE7', color: '#166534', fontWeight: '700' }
+                        : { backgroundColor: '#FEE2E2', color: '#991B1B', fontWeight: '700' };
+                    }
+                    """)
+                    if "TEMPERATURA_COLETA" in colunas_visiveis:
+                        gb.configure_column(
+                            "TEMPERATURA_COLETA",
+                            header_name="🌡️ Coleta (°C)",
+                            width=125,
+                            cellStyle=temperatura_cell_style,
+                        )
+                    if "TEMPERATURA_ENTREGA" in colunas_visiveis:
+                        gb.configure_column(
+                            "TEMPERATURA_ENTREGA",
+                            header_name="🌡️ Entrega (°C)",
+                            width=130,
+                            cellStyle=temperatura_cell_style,
+                        )
                     gb.configure_column("BAIRRO", header_name="🏘️ Bairro")
                     if 'CNPJ' in colunas_visiveis:
                         gb.configure_column("CNPJ", header_name="🏢 CNPJ")
@@ -2779,7 +3151,11 @@ Pedidos movimentados hoje
                     gb.configure_column("DATA_EFETIVA", header_name="🏁 Entrega", width=120)
                     gb.configure_column("STATUS_DISPLAY", header_name="🚦 Status", cellRenderer=status_jscode, width=150)
                     gb.configure_column("COMPROVANTE", header_name="📎 Anexo", cellRenderer=link_jscode, width=100)
-                    gb.configure_column("ACAO", header_name="💬 Atualizações", width=120, cellStyle={'cursor': 'pointer', 'color': '#3b82f6', 'font-weight': 'bold'})
+                    gb.configure_column(
+                        "DETALHES", header_name="💬 Atualizações", width=250, minWidth=220,
+                        tooltipField="DETALHES",
+                    )
+                    gb.configure_column("ACAO", header_name="🔍 Detalhes", width=120, cellStyle={'cursor': 'pointer', 'color': '#3b82f6', 'font-weight': 'bold'})
 
                     gridOptions = gb.build()
 
@@ -2810,6 +3186,13 @@ Pedidos movimentados hoje
                             "text-transform": "uppercase !important"
                         },
                         ".ag-cell-focus": {"border": "none !important", "outline": "none !important"},
+                        ".ag-cell[col-id='DETALHES']": {
+                            "display": "block !important",
+                            "overflow": "hidden",
+                            "text-overflow": "ellipsis",
+                            "white-space": "nowrap",
+                            "text-transform": "none !important"
+                        },
                         ".ag-row:hover": {
                             "background-color": "#dbeafe !important",
                             "cursor": "pointer",
@@ -2860,6 +3243,14 @@ Pedidos movimentados hoje
                         st.session_state.grid_key += 1 # 🔥 Limpa a seleção da grid
                         st.rerun()  # Força rerun para aplicar a flag ANTES de renderizar a grid
 
+                    if cliente_usa_afericao_temperatura(nome_tomador_oficial):
+                        st.caption(
+                            "🟢 Dentro da faixa · 🔴 Fora da faixa — "
+                            "Refrigerado: 2–8 °C · Ambiente: 15–30 °C · "
+                            "Congelado: ≤ −20 °C"
+                        )
+
+                    st.caption("Passe o mouse sobre a atualização para uma prévia ou clique no pedido e abra Observações para ler tudo.")
                     ag_response = AgGrid(
                         df_final[colunas_visiveis],
                         gridOptions=gridOptions,
@@ -2869,6 +3260,7 @@ Pedidos movimentados hoje
                         allow_unsafe_jscode=True,
                         custom_css=custom_css,
                         update_mode="SELECTION_CHANGED",
+                        server_sync_strategy="server_wins",
                         key=f"grid_portal_{st.session_state.grid_key}"
                     )
                     
@@ -2924,6 +3316,7 @@ Pedidos movimentados hoje
                         'DATA': 'Data Coleta',
                         'HORA_LIMPA': 'Hora Coleta',  # 🔥 NOVA COLUNA ADICIONADA AQUI 🔥
                         'LABORATORIO': 'Ponto de Coleta',
+                        'CONDICAO_TRANSPORTE': 'Condição de transporte',
                         'CIDADE': 'Cidade',
                         'UF': 'UF',
                         'DATA_LIMITE': 'Previsão',
@@ -2931,6 +3324,12 @@ Pedidos movimentados hoje
                         'STATUS_DISPLAY': 'Status',
                         'DETALHES': 'Atualizações'
                     }
+
+                    if cliente_usa_afericao_temperatura(nome_tomador_oficial):
+                        mapa_csv.update({
+                            'TEMPERATURA_COLETA': 'Temperatura da coleta (°C)',
+                            'TEMPERATURA_ENTREGA': 'Temperatura da entrega (°C)',
+                        })
                     
                     if st.session_state.cliente == "LOGISTICA.LABEST":
                         mapa_csv['CNPJ'] = 'CNPJ'
@@ -3023,6 +3422,17 @@ Pedidos movimentados hoje
                                 help="A coleta será agendada em dia útil. Fins de semana são bloqueados."
                             )
 
+                        condicao_transporte = ""
+                        if cliente_usa_afericao_temperatura(nome_tomador_oficial):
+                            condicao_transporte = st.selectbox(
+                                "🌡️ Condição de transporte",
+                                ["Selecione...", "Ambiente", "Refrigerado", "Congelado"],
+                                help="A temperatura será registrada pelo responsável no AppSheet, na coleta e na entrega.",
+                            )
+                            st.caption(
+                                "Os limites de temperatura serão definidos conforme o protocolo acordado com o cliente."
+                            )
+
                         local_data = None
                         if lab_sel != "Selecione...":
                             local_data = df_cli_locais[df_cli_locais['LABORATORIO'] == lab_sel].iloc[0]
@@ -3052,6 +3462,8 @@ Pedidos movimentados hoje
                             if st.form_submit_button("🚀 Enviar Solicitação", type="primary", use_container_width=True):
                                 if lab_sel == "Selecione...":
                                     st.error("⚠️ Selecione um ponto de coleta válido antes de continuar.")
+                                elif cliente_usa_afericao_temperatura(nome_tomador_oficial) and condicao_transporte == "Selecione...":
+                                    st.error("⚠️ Selecione a condição de transporte deste pedido.")
                                 elif data_coleta.weekday() >= 5:
                                     st.error("⚠️ Coletas não são realizadas aos finais de semana. Escolha um dia útil.")
                                 else:
@@ -3060,6 +3472,14 @@ Pedidos movimentados hoje
                                             gc       = conectar_banco_seguro()
                                             planilha = gc.open("DB_IGO_Logistica")
                                             aba_m    = planilha.worksheet("Memoria_Sistema")
+                                            colunas_temperatura = (
+                                                ["CONDICAO_TRANSPORTE", "TEMP_MINIMA", "TEMP_MAXIMA"]
+                                                if cliente_usa_afericao_temperatura(nome_tomador_oficial)
+                                                else []
+                                            )
+                                            cabecalhos = garantir_colunas_planilha(
+                                                aba_m, colunas_temperatura
+                                            )
                                             dados_m  = aba_m.get_all_values()
 
                                             df_m_temp = pd.DataFrame(dados_m[1:], columns=dados_m[0])
@@ -3094,10 +3514,12 @@ Pedidos movimentados hoje
                                                 'UF':         local_data.get('UF', ''),
                                                 'CEP':        local_data.get('CEP', ''),
                                                 'STATUS':     'AGUARDANDO APROVAÇÃO',
-                                                'OBSERVACOES':obs
+                                                'OBSERVACOES':obs,
+                                                'CONDICAO_TRANSPORTE': condicao_transporte,
+                                                'TEMP_MINIMA': '',
+                                                'TEMP_MAXIMA': '',
                                             }
 
-                                            cabecalhos   = dados_m[0]
                                             linha_append = [nova_linha_dict.get(c, "") for c in cabecalhos]
                                             aba_m.append_row(linha_append, value_input_option='USER_ENTERED')
 
