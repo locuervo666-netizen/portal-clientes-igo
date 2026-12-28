@@ -4010,7 +4010,7 @@ if st.session_state.get('of_fixos_gerados_em') != data_fixos_abertura:
         }
 
 # ✅ AUTO-REFRESH SÓ NA GRID!
-if menu == "📊 GRID":
+if menu == "📊 GRID" and not st.session_state.get("baixa_manual_aberta"):
     st_autorefresh(interval=120000, limit=None, key="refresh_timer")
 
 if menu != "📈 Dashboard":
@@ -4880,9 +4880,10 @@ if menu == "📊 GRID":
                                 else:
                                     st.error(f"Telefone do agente {login_ag} não encontrado.")
 
-            @st.dialog("📲 Baixa")
+            @st.dialog("📲 Baixa", on_dismiss=lambda: st.session_state.pop("baixa_manual_aberta", None))
             def modal_baixa_manual(pedidos, tem_entregue, id_abertura):
                 if st.button("Cancelar", key="cancelar_baixa_manual"):
+                    st.session_state.pop("baixa_manual_aberta", None)
                     st.rerun()
                 status_baixa = st.selectbox(
                     "Novo Status:", [
@@ -4953,6 +4954,7 @@ if menu == "📊 GRID":
                                     else:
                                         st.session_state.ui_toast = {'msg': "Atualizado no CCO e App sincronizada!", 'icon': "🎉"}
                                     carregar_dados_completos.clear()
+                                    st.session_state.pop("baixa_manual_aberta", None)
                                     st.rerun()
                                 except Exception as e:
                                     carregar_dados_completos.clear()
@@ -4963,7 +4965,15 @@ if menu == "📊 GRID":
                     st.warning("Selecione um pedido!")
                 else:
                     tem_entregue = df_f[df_f['PEDIDO'].isin(p_ids)]['STATUS_DISPLAY'].str.contains('Entregue').any()
-                    modal_baixa_manual(p_ids, tem_entregue, uuid.uuid4().hex)
+                    st.session_state.baixa_manual_aberta = {
+                        "pedidos": list(p_ids),
+                        "tem_entregue": bool(tem_entregue),
+                        "id_abertura": uuid.uuid4().hex,
+                    }
+                    st.rerun()
+
+            if st.session_state.get("baixa_manual_aberta"):
+                modal_baixa_manual(**st.session_state.baixa_manual_aberta)
 
             with col_b3.popover("🔄 Trocar", use_container_width=True):
                 if not tem_sel:
