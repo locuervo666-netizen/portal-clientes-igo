@@ -48,7 +48,7 @@ def _enviar_foto(planilha, conteudo, status):
     if formato not in extensoes:
         raise ValueError("Envie uma imagem JPEG ou PNG.")
 
-    sessao = planilha.client.http_client.session
+    sessao = planilha.client.session
     drive = 'https://www.googleapis.com/drive/v3/files'
     resposta = sessao.get(
         f'{drive}/{planilha.id}', params={'fields': 'parents'}, timeout=30
