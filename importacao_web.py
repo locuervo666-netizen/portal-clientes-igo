@@ -27,6 +27,8 @@ from st_aggrid import AgGrid, GridOptionsBuilder, ColumnsAutoSizeMode, JsCode
 import qrcode
 from PIL import Image, ImageDraw, ImageFont
 import string
+from baixa_grid import registrar_baixa
+from colar_foto import campo_foto_colada, selecionar_foto_baixa
 
 # 🚀 NOVAS BIBLIOTECAS PARA A TABELA MODERNA
 from st_aggrid import AgGrid, GridOptionsBuilder, ColumnsAutoSizeMode, JsCode
@@ -1444,7 +1446,7 @@ def carregar_dados_completos(_planilha):
                             ' ', '') for c in df_app.columns]
                     df_app.columns = cols_limpas
 
-                    cols_to_extract = ['PEDIDO', 'STATUS', 'OBSERVACOES']
+                    cols_to_extract = ['PEDIDO', 'STATUS', 'OBSERVACOES', 'MOTIVO_FRUSTRADA']
                     if 'FOTO' in df_app.columns:
                         cols_to_extract.append('FOTO')
                     if 'DATA_ENTREGA' in df_app.columns:
@@ -1483,6 +1485,7 @@ def carregar_dados_completos(_planilha):
                     rename_map = {
                         'STATUS': 'APP_STATUS',
                         'OBSERVACOES': 'APP_OBS',
+                        'MOTIVO_FRUSTRADA': 'APP_MOTIVO_FRUSTRADA',
                         'FOTO': 'APP_FOTO'}
                     if 'DATA_ENTREGA' in df_app.columns:
                         rename_map['DATA_ENTREGA'] = 'APP_DATA_ENTREGA'
@@ -4255,6 +4258,7 @@ if menu == "📊 GRID":
         def get_detalhes(row):
             obs_master = str(row.get('OBSERVACOES', '')).strip()
             obs_app = str(row.get('APP_OBS', '')).strip()
+            motivo_app = str(row.get('APP_MOTIVO_FRUSTRADA', '')).strip()
             contato_app = str(row.get('A_CONTATO', '')).strip()
             status_atual = str(row.get('STATUS', '')).upper()
 
@@ -4262,6 +4266,8 @@ if menu == "📊 GRID":
                 obs_master = ""
             if obs_app.upper() in ['NAN', 'NONE']:
                 obs_app = ""
+            if motivo_app.upper() in ['NAN', 'NONE']:
+                motivo_app = ""
             if contato_app.upper() in ['NAN', 'NONE']:
                 contato_app = ""
 
@@ -4275,9 +4281,23 @@ if menu == "📊 GRID":
             obs_final = obs_final_app if obs_final_app else obs_master
 
             if status_atual in ['FRUSTRADA', 'PROBLEMA', 'CANCELADO']:
+                if status_atual == 'FRUSTRADA' and motivo_app:
+                    obs_limpa_app = re.sub(
+                        r'\[COLETA:.*?\]\s*-?\s*', '', obs_app, flags=re.IGNORECASE).strip()
+                    if obs_limpa_app and obs_limpa_app.casefold() != motivo_app.casefold():
+                        return f"⚠️ Motivo: {motivo_app}\nDescrição: {obs_limpa_app}"
+                    if not obs_limpa_app:
+                        obs_limpa_master = re.sub(
+                            r'\[COLETA:.*?\]\s*-?\s*', '', obs_master, flags=re.IGNORECASE).strip()
+                        if obs_limpa_master and obs_limpa_master.casefold() != motivo_app.casefold():
+                            return f"⚠️ Motivo: {motivo_app}\nObservação: {obs_limpa_master}"
+                    return f"⚠️ Motivo: {motivo_app}"
                 obs_limpa = re.sub(
                     r'\[COLETA:.*?\]\s*-?\s*', '', obs_final).strip()
                 if obs_limpa:
+                    if status_atual == 'FRUSTRADA':
+                        rotulo = "Descrição" if obs_app else "Observação"
+                        return f"⚠️ {rotulo}: {obs_limpa}"
                     return f"⚠️ {obs_limpa}"
                 else:
                     return "⚠️ Sem justificativa"
@@ -4503,9 +4523,9 @@ if menu == "📊 GRID":
             'DATA_LIMITE',
             'DATA_ENTREGA',
             'COMPROVANTE',
+            'DETALHES',
             'AGENTE_NOME',
-            'AGENTE_RAW',
-            'DETALHES']
+            'AGENTE_RAW']
 
         df_grid_final = df_grid[[
             c for c in colunas_mostrar if c in df_grid.columns]].dropna(subset=['PEDIDO'])
@@ -4665,11 +4685,18 @@ if menu == "📊 GRID":
             width=130, minWidth=120, flex=1.1)
         gb.configure_column("AGENTE_RAW", hide=True)
 
-        # 🔥 COLUNA DE ATUALIZAÇÕES RESTAURADA COM TEXTO ORIGINAL 🔥
         gb.configure_column(
             "DETALHES",
             header_name="💬 Atualizações",
-            width=250, minWidth=220, flex=2.0)
+            width=250, minWidth=220, flex=2.0,
+            wrapText=True, autoHeight=True,
+            cellStyle={
+                'whiteSpace': 'pre-line',
+                'overflowWrap': 'anywhere',
+                'lineHeight': '1.4',
+                'paddingTop': '5px',
+                'paddingBottom': '5px',
+            })
 
         gridOptions = gb.build()
 
@@ -4706,7 +4733,6 @@ if menu == "📊 GRID":
             },
             ".ag-row": {
                 "border-bottom": "1px solid #eef2f7 !important",
-                "height": "40px !important",
                 "transition": "background-color 0.2s ease"
             },
             ".ag-row:hover": {
@@ -4739,6 +4765,7 @@ if menu == "📊 GRID":
             allow_unsafe_jscode=True,
             custom_css=custom_css,
             update_mode="SELECTION_CHANGED",
+            server_sync_strategy="server_wins",
             key="grid_principal_operacional"
         )
 
@@ -4853,66 +4880,90 @@ if menu == "📊 GRID":
                                 else:
                                     st.error(f"Telefone do agente {login_ag} não encontrado.")
 
-            with col_b2.popover("📲 Baixa", use_container_width=True):
+            @st.dialog("📲 Baixa")
+            def modal_baixa_manual(pedidos, tem_entregue, id_abertura):
+                if st.button("Cancelar", key="cancelar_baixa_manual"):
+                    st.rerun()
+                status_baixa = st.selectbox(
+                    "Novo Status:", [
+                        "ENTREGUE ✅", "COLETADO 📦", "FRUSTRADA ❌", "PROBLEMA 🚨", "CANCELADO ❌", "PENDENTE ⏳"],
+                    key="status_baixa_manual")
+                status_limpo = status_baixa.split(" ")[0].upper()
+                foto_colada = None
+                if status_limpo in ("COLETADO", "FRUSTRADA") and len(pedidos) == 1:
+                    foto_colada = campo_foto_colada(f"foto_colada_{status_limpo}_{id_abertura}")
+                    st.caption("PNG ou JPEG, até 20 MB. Use uma foto colada ou um arquivo, não ambos.")
+                    if isinstance(foto_colada, dict):
+                        if foto_colada.get("erro"):
+                            st.error(foto_colada["erro"])
+                        elif foto_colada.get("dados"):
+                            try:
+                                foto_previa = selecionar_foto_baixa(None, foto_colada)
+                                if foto_previa is None:
+                                    raise ValueError("Imagem colada ausente.")
+                                st.image(
+                                    foto_previa,
+                                    caption="Prévia da foto colada",
+                                    width=250)
+                            except (OSError, SyntaxError, ValueError):
+                                st.error("Não foi possível exibir a imagem colada. Copie a foto novamente.")
+                            else:
+                                st.success("Imagem colada e pronta para a baixa.")
+                with st.form("form_baixa_manual"):
+                    data_baixa = st.date_input("Data:", format="DD/MM/YYYY", value=hoje_br)
+                    foto_baixa = None
+                    motivo_baixa = ""
+                    descricao_baixa = ""
+                    if status_limpo in ("COLETADO", "FRUSTRADA"):
+                        if len(pedidos) == 1:
+                            rotulo_foto = "Foto da coleta (opcional):" if status_limpo == "COLETADO" else "Foto da frustração (opcional):"
+                            foto_baixa = st.file_uploader(
+                                rotulo_foto, type=["jpg", "jpeg", "png"],
+                                key=f"foto_baixa_manual_{status_limpo}")
+                        else:
+                            st.info("Para anexar uma foto, selecione apenas um pedido.")
+                    if status_limpo == "FRUSTRADA":
+                        motivo_baixa = st.selectbox(
+                            "Motivo da frustração (opcional):",
+                            ["Local Fechado", "Sem Material", "Tempo Alto de Espera"],
+                            index=None, placeholder="Selecione um motivo",
+                            key="motivo_baixa_manual") or ""
+                        descricao_baixa = st.text_area(
+                            "Descrição complementar (opcional):", key="descricao_baixa_manual")
+                    senha_reversao = ""
+                    if tem_entregue:
+                        st.warning("⚠️ Desfazendo pedido já **ENTREGUES**.")
+                        senha_reversao = st.text_input("🔑 Senha:", type="password")
+
+                    if st.form_submit_button("Confirmar Nova Baixa", type="secondary", use_container_width=True):
+                        with st.spinner("A atualizar C.C.O. e a limpar a App do Motorista..."):
+                            if tem_entregue and status_limpo != 'ENTREGUE' and senha_reversao != '123':
+                                st.error("❌ Senha incorreta!")
+                            else:
+                                try:
+                                    sem_app = registrar_baixa(
+                                        planilha_db, pedidos, status_limpo, data_baixa,
+                                        motivo=motivo_baixa,
+                                        foto=selecionar_foto_baixa(foto_baixa, foto_colada),
+                                        descricao=descricao_baixa)
+                                    if sem_app:
+                                        st.session_state.ui_toast = {
+                                            'msg': f"Baixa registrada; {len(sem_app)} pedido(s) não estavam em App_Tarefas.",
+                                            'icon': "⚠️"}
+                                    else:
+                                        st.session_state.ui_toast = {'msg': "Atualizado no CCO e App sincronizada!", 'icon': "🎉"}
+                                    carregar_dados_completos.clear()
+                                    st.rerun()
+                                except Exception as e:
+                                    carregar_dados_completos.clear()
+                                    st.error(f"Erro: {e}")
+
+            if col_b2.button("📲 Baixa", use_container_width=True, type="secondary"):
                 if not tem_sel:
                     st.warning("Selecione um pedido!")
                 else:
-                    with st.form("form_baixa_manual"):
-                        status_baixa = st.selectbox(
-                            "Novo Status:", [
-                                "ENTREGUE ✅", "COLETADO 📦", "FRUSTRADA ❌", "PROBLEMA 🚨", "CANCELADO ❌", "PENDENTE ⏳"])
-                        data_baixa = st.date_input("Data:", format="DD/MM/YYYY", value=hoje_br)
-                        tem_entregue = df_f[df_f['PEDIDO'].isin(p_ids)]['STATUS_DISPLAY'].str.contains('Entregue').any()
-                        senha_reversao = ""
-                        if tem_entregue:
-                            st.warning("⚠️ Desfazendo pedido já **ENTREGUES**.")
-                            senha_reversao = st.text_input("🔑 Senha:", type="password")
-
-                        if st.form_submit_button("Confirmar Nova Baixa", type="secondary", use_container_width=True):
-                            with st.spinner("A atualizar C.C.O. e a limpar a App do Motorista..."):
-                                status_limpo = status_baixa.split(" ")[0].upper()
-                                if tem_entregue and status_limpo != 'ENTREGUE' and senha_reversao != '123':
-                                    st.error("❌ Senha incorreta!")
-                                else:
-                                    try:
-                                        aba = planilha_db.worksheet("Memoria_Sistema")
-                                        dados_nuvem = aba.get_all_values()
-                                        if len(dados_nuvem) > 1:
-                                            df_nuvem = pd.DataFrame(dados_nuvem[1:], columns=dados_nuvem[0])
-                                            for pid in p_ids:
-                                                mask = df_nuvem['PEDIDO'] == pid
-                                                df_nuvem.loc[mask, 'STATUS'] = status_limpo
-                                                if status_limpo == "ENTREGUE":
-                                                    df_nuvem.loc[mask, 'DATA_ENTREGA'] = data_baixa.strftime("%d/%m/%Y")
-                                                elif status_limpo in ["PENDENTE", "COLETADO"]:
-                                                    df_nuvem.loc[mask, 'DATA_ENTREGA'] = ""
-                                            aba.update("A1", [df_nuvem.columns.tolist()] + df_nuvem.fillna("").astype(str).values.tolist())
-
-                                        try:
-                                            aba_app = planilha_db.worksheet("App_Tarefas")
-                                            dados_app = aba_app.get_all_values()
-                                            if len(dados_app) > 1:
-                                                df_app = pd.DataFrame(dados_app[1:], columns=dados_app[0])
-                                                for pid in p_ids:
-                                                    mask_app = df_app['PEDIDO'] == pid
-                                                    if mask_app.any():
-                                                        df_app.loc[mask_app, 'STATUS'] = status_limpo
-                                                        if status_limpo == "ENTREGUE" and 'DATA_ENTREGA' in df_app.columns:
-                                                            df_app.loc[mask_app, 'DATA_ENTREGA'] = data_baixa.strftime("%d/%m/%Y %H:%M:%S")
-
-                                                if 'PEDIDO' in df_app.columns:
-                                                    df_app = df_app.drop_duplicates(subset=['PEDIDO'], keep='last')
-
-                                                aba_app.clear()
-                                                aba_app.update("A1", [df_app.columns.tolist()] + df_app.fillna("").astype(str).values.tolist())
-                                        except Exception:
-                                            pass
-
-                                        st.session_state.ui_toast = {'msg': "Atualizado no CCO e App sincronizada!", 'icon': "🎉"}
-                                        carregar_dados_completos.clear()
-                                        st.rerun()
-                                    except Exception as e:
-                                        st.error(f"Erro: {e}")
+                    tem_entregue = df_f[df_f['PEDIDO'].isin(p_ids)]['STATUS_DISPLAY'].str.contains('Entregue').any()
+                    modal_baixa_manual(p_ids, tem_entregue, uuid.uuid4().hex)
 
             with col_b3.popover("🔄 Trocar", use_container_width=True):
                 if not tem_sel:
