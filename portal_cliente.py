@@ -32,7 +32,7 @@ LOGOS_POR_TOMADOR = {
     "LABEST": "logo_labest.png",
     "DANILO.DUARTE": "logo_labest.png",
     "SYNVIA": LOGO_IGO,
-    "INNOVATOX": "https://i.postimg.cc/W18xqdfR/innovatox.jpg",
+    "INNOVATOX": "https://i.postimg.cc/DznYP1kQ/Gemini-Generated-Image-632f308914b9078f.png",
     "SOUZA CRUZ": "https://i.postimg.cc/BQbDdNjR/BAT.png",
     "LOGISTICACONTRAPROVA": "https://i.postimg.cc/KvQGzV8R/contraprova.png",
     "SOLUTTIO": "https://i.postimg.cc/1z90JtkS/logo-color.webp",
@@ -3180,7 +3180,7 @@ Pedidos movimentados hoje
                             "--ag-row-height": "38px",
                             "--ag-header-height": "42px",
                             "border": "1px solid #cbd9df",
-                            "border-radius": "12px",
+                            "border-radius": "12px",    
                             "overflow": "hidden",
                             "box-shadow": "0 8px 20px rgba(16, 36, 90, 0.08)"
                         },
