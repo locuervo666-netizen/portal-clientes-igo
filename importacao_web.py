@@ -29,6 +29,7 @@ from PIL import Image, ImageDraw, ImageFont
 import string
 from baixa_grid import registrar_baixa
 from colar_foto import campo_foto_colada, selecionar_foto_baixa
+from login_visual import LOGIN_CSS
 
 # 🚀 NOVAS BIBLIOTECAS PARA A TABELA MODERNA
 from st_aggrid import AgGrid, GridOptionsBuilder, ColumnsAutoSizeMode, JsCode
@@ -1118,68 +1119,45 @@ if 'log_triagem' not in st.session_state:
 
 # TELA DE LOGIN BLINDADA
 if not st.session_state.autenticado:
-    st.markdown("""
-        <style>
-        [data-testid="stSidebar"] { display: none; }
-        header { display: none !important; }
-        [data-testid="stAppViewContainer"] { 
-            background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%) !important; 
-            font-family: 'Inter', sans-serif; 
-        }
-                
-        /* Empurra o bloco inteiro para baixo na medida certa */
-        .block-container { 
-            padding-top: 15vh !important; 
-            max-width: 100% !important;
-        }
-                
-        /* Deixa o formulário com cara de App */
-        [data-testid="stForm"] { 
-            background-color: #ffffff !important; 
-            padding: 40px !important; 
-            border-radius: 20px !important; 
-            box-shadow: 0 20px 40px -5px rgba(0,0,0,0.1) !important; 
-            border: none !important; 
-        }
-                
-        .login-title { 
-            text-align: center; 
-            font-size: 22px; 
-            font-weight: 900; 
-            color: #0f172a; 
-            margin-top: 15px; 
-            margin-bottom: 25px; 
-        }
-        </style>
-    """, unsafe_allow_html=True)
+    st.markdown(LOGIN_CSS, unsafe_allow_html=True)
 
-    # Usa colunas nativas para esmagar o formulário perfeitamente no centro
-    _, col_login, _ = st.columns([1, 1.2, 1])
+    with st.container(key="login_layout"):
+        col_marca, col_login = st.columns([1, 1], gap=None)
+        with col_marca:
+            with st.container(key="login_brand"):
+                st.markdown("""
+                    <div class="login-brand-label">Controle operacional</div>
+                    <div class="login-brand-title">Logística conectada.<br>Operações sob controle.</div>
+                    <div class="login-brand-description">Acompanhe sua operação em um só lugar, com a agilidade que seu dia precisa.</div>
+                """, unsafe_allow_html=True)
 
-    with col_login:
-        with st.form("form_login", clear_on_submit=False):
-            # Colunas internas para centralizar o logotipo
-            col_espaco1, col_logo, col_espaco2 = st.columns([1, 1.5, 1])
-            with col_logo:
-                st.image('https://i.postimg.cc/x84nnjjq/IGO-LOGO.png', use_container_width=True)
-                        
-            st.markdown('<div class="login-title">CONTROLE OPERACIONAL</div>', unsafe_allow_html=True)
+        with col_login:
+            with st.form("form_login", clear_on_submit=False):
+                with st.container(horizontal_alignment="center"):
+                    st.image(LOGO_IGO, width=150)
+                st.markdown("""
+                    <div class="login-form-title">Bem-vindo</div>
+                    <div class="login-form-description">Entre com suas credenciais para acessar o controle operacional.</div>
+                """, unsafe_allow_html=True)
+                usuario = normalizar_usuario_login(st.text_input(
+                    "Usuário", placeholder="Digite seu usuário", autocomplete="username",
+                    icon=":material/person:"))
+                senha = st.text_input(
+                    "Senha", type="password", placeholder="Digite sua senha",
+                    autocomplete="current-password", icon=":material/lock:")
 
-            usuario = normalizar_usuario_login(st.text_input("👤 Usuário"))
-            senha = st.text_input("🔑 Senha", type="password")
-                    
-            st.markdown("<br>", unsafe_allow_html=True)
+                st.markdown("<br>", unsafe_allow_html=True)
 
-            if st.form_submit_button("🚀 ACESSAR SISTEMA", type="primary", use_container_width=True):
-                usuarios_login = st.session_state.usuarios_login
-                info_usuario = usuarios_login.get(usuario)
+                if st.form_submit_button("Entrar", type="primary", use_container_width=True):
+                    usuarios_login = st.session_state.usuarios_login
+                    info_usuario = usuarios_login.get(usuario)
 
-                if info_usuario and verificar_senha(senha, info_usuario.get("senha_hash", "")):
-                    st.session_state.autenticado = True
-                    st.session_state.usuario_logado = usuario
-                    st.rerun()
-                else:
-                    st.error("❌ Credenciais inválidas.")
+                    if info_usuario and verificar_senha(senha, info_usuario.get("senha_hash", "")):
+                        st.session_state.autenticado = True
+                        st.session_state.usuario_logado = usuario
+                        st.rerun()
+                    else:
+                        st.error("❌ Credenciais inválidas.")
     st.stop()
 
 # Aplica o CSS do painel
@@ -4322,8 +4300,12 @@ if menu == "📊 GRID":
             df_raw['DATA_LIMITE'] = df_raw['DATA_LIMITE'].fillna(
                 "").astype(str)
 
+        # Reservar os indicadores antes dos filtros, mantendo seu cálculo dependente deles.
+        kpi_container = st.container()
+        progresso_container = st.container()
+
         # FILTROS DA GRID
-        col_f1, col_f2 = st.columns(2)
+        col_f1, col_f2, col_f3 = st.columns(3)
         f_cli = col_f1.selectbox(
             "🏢 Filtrar por Tomador:",
             ["Todos"] + CLIENTES_AUTORIZADOS)
@@ -4335,6 +4317,9 @@ if menu == "📊 GRID":
                     days=30),
                 hoje_br),
             format="DD/MM/YYYY")
+        busca = col_f3.text_input(
+            "🔎 Busca Rápida:",
+            placeholder="Filtrar dados...")
 
         df_f = df_raw.copy()
         if f_cli != "Todos":
@@ -4362,7 +4347,7 @@ if menu == "📊 GRID":
             ("HOJE", "📅 Hoje", "kpi_hoje", n_vals["HOJE"], "#7c3aed", "#ede9fe")
         ]
 
-        c_kpis = st.columns(7)
+        c_kpis = kpi_container.columns(7)
 
         for col, (filtro, label, key, valor, dot_color,
                 bg_color) in zip(c_kpis[:6], KPI_META):
@@ -4407,7 +4392,7 @@ if menu == "📊 GRID":
                 pass
 
         # Ocultando os botões nativos invisíveis que acionam a lógica acima
-        st.markdown("""
+        kpi_container.markdown("""
             <style>
             div.st-key-kpi_total, div.st-key-kpi_entregue, div.st-key-kpi_pend, div.st-key-kpi_frus, div.st-key-kpi_atra, div.st-key-kpi_hoje, div.st-key-btn_chamados_fake {
                 margin-top: -110px !important; position: relative; z-index: 999; opacity: 0 !important;
@@ -4418,7 +4403,7 @@ if menu == "📊 GRID":
             </style>
         """, unsafe_allow_html=True)
 
-        st.markdown("<br>", unsafe_allow_html=True)
+        kpi_container.markdown("<br>", unsafe_allow_html=True)
 
         # 🔥 BARRA DE PROGRESSO DOS PEDIDOS DO DIA 🔥
         df_hoje = df_f[df_f['DATA_OBJ'] == hoje_br]
@@ -4431,7 +4416,7 @@ if menu == "📊 GRID":
             n_total_hoje = 0
             pct_progresso = 0
 
-        st.markdown(f"""
+        progresso_container.markdown(f"""
             <div class="progress-block-main">
                 <div class="progress-block-content">
                     <div class="progress-title">📶 Progresso de Hoje</div>
@@ -4447,10 +4432,6 @@ if menu == "📊 GRID":
                 </div>
             </div>
         """, unsafe_allow_html=True)
-        busca = st.text_input(
-            "🔎 Busca Rápida:",
-            placeholder="Filtrar dados...")
-
         df_grid = df_f.copy()
         if st.session_state.filtro_kpi_admin != "TODOS":
             if st.session_state.filtro_kpi_admin == "HOJE":
@@ -4647,7 +4628,8 @@ if menu == "📊 GRID":
             suppressPaginationPanel=False,
             domLayout='normal',
             alwaysShowVerticalScroll=True,
-            alwaysShowHorizontalScroll=True
+            alwaysShowHorizontalScroll=True,
+            enableBrowserTooltips=True
         )
         gb.configure_default_column(
             resizable=True, filterable=True, sortable=True)
@@ -4699,6 +4681,9 @@ if menu == "📊 GRID":
             })
 
         gridOptions = gb.build()
+        for coluna in gridOptions["columnDefs"]:
+            if coluna.get("headerName"):
+                coluna["headerTooltip"] = coluna["headerName"]
 
         custom_css = {
             ".ag-theme-alpine": {
@@ -4706,52 +4691,62 @@ if menu == "📊 GRID":
                 "--ag-font-size": "13px",
                 "--ag-row-height": "40px",
                 "--ag-header-height": "44px",
+                "--ag-checkbox-checked-color": "#14a89d",
+                "--ag-checkbox-unchecked-color": "#64748b",
                 "background-color": "#ffffff !important",
-                "border": "1px solid #dbe3ef",
+                "border": "1px solid #cbd9df",
                 "border-radius": "12px",
                 "overflow": "hidden",
-                "box-shadow": "0 8px 20px rgba(15, 23, 42, 0.07)"
+                "box-shadow": "0 8px 20px rgba(16, 36, 90, 0.08)"
             },
             ".ag-root-wrapper": {"background-color": "#ffffff !important"},
             ".ag-root-wrapper-body": {"background-color": "#ffffff !important"},
             ".ag-body-viewport": {"background-color": "#ffffff !important"},
             ".ag-header": {
-                "background": "linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%) !important",
-                "border-bottom": "1px solid #cbd5e1 !important"
+                "background": "linear-gradient(135deg, #0EA5E9 0%, #2563EB 100%) !important",
+                "border-bottom": "2px solid #14a89d !important"
             },
             ".ag-header-cell": {
-                "border-right": "1px solid #dbe3ef !important",
+                "border-right": "1px solid rgba(255, 255, 255, 0.15) !important",
                 "padding-top": "5px !important",
                 "padding-bottom": "5px !important"
             },
+            ".ag-header-cell-label": {"min-width": "0 !important"},
             ".ag-header-cell-text": {
-                "color": "#0f172a !important",
-                "font-weight": "800 !important",
+                "color": "#ffffff !important",
+                "font-weight": "400 !important",
                 "font-size": "12px !important",
-                "letter-spacing": "0.35px !important",
+                "letter-spacing": "normal !important",
+                "white-space": "nowrap !important",
+                "overflow": "hidden !important",
+                "text-overflow": "ellipsis !important",
                 "text-transform": "uppercase !important"
             },
+            ".ag-header .ag-icon": {"color": "#ffffff !important"},
+            ".ag-header .ag-checkbox-input-wrapper": {"color": "#ffffff !important"},
             ".ag-row": {
-                "border-bottom": "1px solid #eef2f7 !important",
+                "border-bottom": "1px solid #e6edf0 !important",
                 "transition": "background-color 0.2s ease"
             },
             ".ag-row:hover": {
-                "background-color": "#dbeafe !important",
+                "background": "#e4f6f3 !important",
                 "cursor": "pointer",
-                "box-shadow": "inset 3px 0 0 #2563eb !important"
+                "box-shadow": "inset 3px 0 0 #14a89d !important"
             },
-            ".ag-row-odd": {"background": "linear-gradient(90deg, #ffffff 0%, #fcfdff 100%) !important"},
-            ".ag-row-even": {"background": "linear-gradient(90deg, #f8fafc 0%, #f1f5f9 100%) !important"},
+            ".ag-row-odd": {"background": "#ffffff !important"},
+            ".ag-row-even": {"background": "#f5f7fa !important"},
+            ".ag-row-selected": {"background": "#cceee9 !important"},
+            ".ag-row-selected:hover": {"background": "#bce6df !important"},
             ".ag-cell": {
                 "display": "flex !important",
                 "align-items": "center !important",
-                "border-right": "1px solid #eef2f7 !important",
+                "border-right": "1px solid #e6edf0 !important",
                 "font-size": "13px !important"
             },
             ".ag-cell-focus": {"border": "none !important", "outline": "none !important"},
             ".ag-paging-panel": {
-                "background": "#f8fafc !important",
-                "border-top": "1px solid #dbe3ef !important",
+                "background": "#f5f7fa !important",
+                "border-top": "1px solid #cbd9df !important",
                 "padding": "8px 10px !important"
             }
         }
@@ -4813,6 +4808,22 @@ if menu == "📊 GRID":
                 div[data-testid="stPopover"] > button:active {
                     transform: translateY(0px) !important;
                 }
+
+                div.st-key-grid_acoes div.stButton > button[kind="secondary"],
+                div.st-key-grid_acoes div[data-testid="stPopover"] > div > button,
+                div.st-key-grid_acoes div[data-testid="stPopover"] > button {
+                    background: #e4f6f3 !important;
+                    color: #10245a !important;
+                    border-color: #84d0c7 !important;
+                    box-shadow: 0 4px 10px rgba(20, 168, 157, 0.10) !important;
+                }
+                div.st-key-grid_acoes div.stButton > button[kind="secondary"]:hover,
+                div.st-key-grid_acoes div[data-testid="stPopover"] > div > button:hover,
+                div.st-key-grid_acoes div[data-testid="stPopover"] > button:hover {
+                    background: #cceee9 !important;
+                    border-color: #14a89d !important;
+                    box-shadow: 0 8px 18px rgba(20, 168, 157, 0.18) !important;
+                }
                         
                 /* 2. Botões internos de AÇÃO/CONFIRMAÇÃO dentro dos popovers (Verdes para destaque) */
                 div[data-testid="stPopoverBody"] button,
@@ -4841,7 +4852,7 @@ if menu == "📊 GRID":
             </style>
         """, unsafe_allow_html=True)
                 
-        with box_botoes.container():
+        with box_botoes.container(key="grid_acoes"):
             col_b0, col_b1, col_b2, col_b3, col_b4, col_b5, col_b6 = st.columns(7)
 
             with col_b0:
