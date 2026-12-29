@@ -18,6 +18,7 @@ from google.oauth2.credentials import Credentials
 # 🚀 IMPORTAÇÃO DO AGGRID E DO AUTO-REFRESH SILENCIOSO
 from st_aggrid import AgGrid, GridOptionsBuilder, ColumnsAutoSizeMode, JsCode
 from streamlit_autorefresh import st_autorefresh
+from login_visual import LOGIN_CSS
 
 FUSO_BR = timezone(timedelta(hours=-3))
 LOGO_IGO = "https://i.postimg.cc/x84nnjjq/IGO-LOGO.png"
@@ -2280,87 +2281,44 @@ def modal_detalhes_pedido(pedido_data):
 # 🔐 3. TELA DE LOGIN (MODELO BLINDADO E CENTRALIZADO)
 # =======================================================
 if not st.session_state.logado:
-    st.markdown("""
-        <style>
-        [data-testid="stSidebar"] { display: none; }
-        header { display: none !important; }
-        
-        [data-testid="stAppViewContainer"] { 
-            background-color: #ffffff !important;
-            font-family: 'Inter', sans-serif;
-        }
+    st.markdown(LOGIN_CSS, unsafe_allow_html=True)
 
-        .block-container {
-            display: flex !important;
-            flex-direction: column !important;
-            justify-content: center !important;
-            align-items: center !important;
-            min-height: 100vh !important;
-            padding: 0 !important;
-            max-width: 100% !important;
-        }
+    with st.container(key="login_layout"):
+        col_marca, col_login = st.columns([1, 1], gap=None)
+        with col_marca:
+            with st.container(key="login_brand"):
+                st.markdown("""
+                    <div class="login-brand-label">Portal do Cliente</div>
+                    <div class="login-brand-title">Logística conectada.<br>Acompanhamento em suas mãos.</div>
+                    <div class="login-brand-description">Acompanhe seus pedidos e acesse as informações da sua operação em um só lugar.</div>
+                """, unsafe_allow_html=True)
 
-        [data-testid="stForm"] {
-            background-color: #ffffff !important;
-            padding: 40px !important;
-            border-radius: 20px !important;
-            box-shadow: 0 15px 35px -5px rgba(0,0,0,0.1), 0 5px 15px rgba(0,0,0,0.05) !important;
-            border: none !important;
-        }
+        with col_login:
+            with st.form("form_login", clear_on_submit=False):
+                with st.container(horizontal_alignment="center"):
+                    st.image(LOGO_IGO, width=150)
+                st.markdown("""
+                    <div class="login-form-title">Bem-vindo</div>
+                    <div class="login-form-description">Entre com suas credenciais para acessar o Portal do Cliente.</div>
+                """, unsafe_allow_html=True)
+                u = st.text_input(
+                    "Usuário", placeholder="Digite seu usuário", autocomplete="username",
+                    icon=":material/person:").upper().strip()
+                s = st.text_input(
+                    "Senha", type="password", placeholder="Digite sua senha",
+                    autocomplete="current-password", icon=":material/lock:")
 
-        .login-title { text-align: center; font-size: 22px; font-weight: 800; color: #0f172a; margin-top: 15px; margin-bottom: 5px; }
-        .login-subtitle { text-align: center; font-size: 13px; color: #64748b; margin-bottom: 30px; }
-        
-        .stTextInput > div > div > input { border-radius: 8px !important; }
-        .stTextInput > label { font-size: 12px !important; font-weight: 600 !important; color: #475569 !important; }
+                st.markdown("<br>", unsafe_allow_html=True)
 
-        [data-testid="stFormSubmitButton"] > button {
-            height: 48px !important;
-            font-weight: 700 !important; 
-            font-size: 14px !important; 
-            border-radius: 8px !important; 
-            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%) !important;
-            color: #ffffff !important;
-            border: none !important;
-            width: 100% !important;
-            margin-top: 15px !important;
-            transition: all 0.2s ease !important;
-        }
-        [data-testid="stFormSubmitButton"] > button:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 8px 20px rgba(59, 130, 246, 0.3) !important;
-        }
-        </style>
-    """, unsafe_allow_html=True)
-
-    st.markdown("<br><br><br><br>", unsafe_allow_html=True)
-
-    _, col_login, _ = st.columns([1, 1.2, 1])
-    
-    with col_login:
-        with st.form("form_login", clear_on_submit=False):
-            
-            col_espaco1, col_logo, col_espaco2 = st.columns([1, 1.5, 1])
-            with col_logo:
-                st.image(LOGO_IGO, use_container_width=True)
-                
-            st.markdown('<div class="login-title">Acesse sua conta</div>', unsafe_allow_html=True)
-            st.markdown('<div class="login-subtitle">Portal de Painel de Rastreio</div>', unsafe_allow_html=True)
-            
-            u = st.text_input("👤 Usuário", placeholder="Digite seu usuário").upper().strip()
-            s = st.text_input("🔒 Senha", type="password", placeholder="••••••••••••")
-            
-            submit = st.form_submit_button("🚀 Entrar no Painel")
-            
-            if submit:
-                conf_usuario = CLIENTES_CONFIG.get(u)
-                if conf_usuario and verificar_senha(s, conf_usuario.get("senha_hash", "")):
-                    st.session_state.logado = True
-                    st.session_state.cliente = u
-                    st.query_params["token_cli"] = u
-                    st.rerun()
-                else:
-                    st.error("❌ Credenciais Incorretas. Tente novamente.")
+                if st.form_submit_button("Entrar", type="primary", use_container_width=True):
+                    conf_usuario = CLIENTES_CONFIG.get(u)
+                    if conf_usuario and verificar_senha(s, conf_usuario.get("senha_hash", "")):
+                        st.session_state.logado = True
+                        st.session_state.cliente = u
+                        st.query_params["token_cli"] = u
+                        st.rerun()
+                    else:
+                        st.error("❌ Credenciais Incorretas. Tente novamente.")
 
 # =======================================================
 # 🖥️ 4. PAINEL PRINCIPAL (DASHBOARD)
