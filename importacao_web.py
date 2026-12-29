@@ -3989,7 +3989,7 @@ if st.session_state.get('of_fixos_gerados_em') != data_fixos_abertura:
 
 # ✅ AUTO-REFRESH SÓ NA GRID!
 if menu == "📊 GRID" and not st.session_state.get("baixa_manual_aberta"):
-    st_autorefresh(interval=120000, limit=None, key="refresh_timer")
+    st_autorefresh(interval=600000, limit=None, key="refresh_timer")
 
 if menu != "📈 Dashboard":
     usuario_online = (st.session_state.get('usuario_logado') or 'N/A').upper()

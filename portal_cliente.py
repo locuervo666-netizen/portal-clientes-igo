@@ -1084,7 +1084,7 @@ def carregar_agentes_nuvem():
         pass
     return {}
 
-@st.cache_data(ttl=180) # 🔥 Aumentado para 3 minutos: Evita baixar tudo de novo só porque o usuário demorou lendo o popup
+@st.cache_data(ttl=600)
 def carregar_dados_nuvem(cliente_filtro):
     try:
         gc = conectar_banco_seguro()
@@ -2325,7 +2325,7 @@ if not st.session_state.logado:
 # =======================================================
 else:
     st.markdown(CSS_DASHBOARD, unsafe_allow_html=True)
-    st_autorefresh(interval=300000, limit=None, key="autorefresh_dados")
+    st_autorefresh(interval=600000, limit=None, key="autorefresh_dados")
 
     components.html("""
         <script>
@@ -3119,25 +3119,26 @@ Pedidos movimentados hoje
 
                     custom_css = {
                         ".ag-header": {
-                            "background": "linear-gradient(180deg, #f8fafc 0%, #e2e8f0 100%) !important",
-                            "border-bottom": "1px solid #cbd5e1 !important",
+                            "background": "linear-gradient(135deg, #0EA5E9 0%, #2563EB 100%) !important",
+                            "border-bottom": "2px solid #14a89d !important",
                             "min-height": "48px !important"
                         },
                         ".ag-header-cell-text": {
-                            "color": "#0f172a !important",
-                            "font-weight": "800 !important",
+                            "color": "#ffffff !important",
+                            "font-weight": "600 !important",
                             "font-size": "12px !important",
                             "text-transform": "uppercase !important",
                             "letter-spacing": "0.4px !important"
                         },
                         ".ag-header-cell": {
-                            "border-right": "1px solid #dbe3ef !important",
+                            "border-right": "1px solid rgba(255, 255, 255, 0.15) !important",
                             "padding-top": "6px !important",
                             "padding-bottom": "6px !important"
                         },
+                        ".ag-header .ag-icon": {"color": "#ffffff !important"},
                         ".ag-cell": {
-                            "border-right": "1px solid #eef2f7 !important",
-                            "border-bottom": "1px solid #eef2f7 !important",
+                            "border-right": "1px solid #e6edf0 !important",
+                            "border-bottom": "1px solid #e6edf0 !important",
                             "display": "flex",
                             "align-items": "center",
                             "font-size": "13px !important",
@@ -3152,23 +3153,25 @@ Pedidos movimentados hoje
                             "text-transform": "none !important"
                         },
                         ".ag-row:hover": {
-                            "background-color": "#dbeafe !important",
+                            "background": "#e4f6f3 !important",
                             "cursor": "pointer",
                             "transition": "all 0.2s",
-                            "box-shadow": "inset 3px 0 0 #2563eb"
+                            "box-shadow": "inset 3px 0 0 #14a89d !important"
                         },
                         ".ag-row": {
                             "transition": "background-color 0.22s ease"
                         },
                         ".ag-row-odd": {
-                            "background": "linear-gradient(90deg, #ffffff 0%, #fbfdff 100%) !important"
+                            "background": "#ffffff !important"
                         },
                         ".ag-row-even": {
-                            "background": "linear-gradient(90deg, #f8fafc 0%, #f1f5f9 100%) !important"
+                            "background": "#f5f7fa !important"
                         },
+                        ".ag-row-selected": {"background": "#cceee9 !important"},
+                        ".ag-row-selected:hover": {"background": "#bce6df !important"},
                         ".ag-paging-panel": {
-                            "border-top": "1px solid #dbe3ef !important",
-                            "background": "#f8fafc !important",
+                            "border-top": "1px solid #cbd9df !important",
+                            "background": "#f5f7fa !important",
                             "padding": "8px 12px !important"
                         },
                         ".ag-theme-alpine": {
@@ -3176,10 +3179,10 @@ Pedidos movimentados hoje
                             "--ag-font-size": "13px",
                             "--ag-row-height": "38px",
                             "--ag-header-height": "42px",
-                            "border": "1px solid #dbe3ef",
+                            "border": "1px solid #cbd9df",
                             "border-radius": "12px",
                             "overflow": "hidden",
-                            "box-shadow": "0 8px 22px rgba(15, 23, 42, 0.08)"
+                            "box-shadow": "0 8px 20px rgba(16, 36, 90, 0.08)"
                         },
                         ".ag-body-viewport": {
                             "overflow-y": "auto !important",
@@ -3494,8 +3497,11 @@ Pedidos movimentados hoje
                                             for numero in numeros_notificacao:
                                                 enviar_whatsapp_zapi_cliente(numero, texto_zap)
 
-                                            st.success(f"🎉 Pedido #{prox_id} criado para {data_coleta.strftime('%d/%m/%Y')}. Aguardando aprovação do Torre de Controle.")
                                             carregar_dados_nuvem.clear()
+                                            st.session_state.portal_primeiro_pedido_sucesso = (
+                                                f"🎉 Pedido #{prox_id} criado para {data_coleta.strftime('%d/%m/%Y')}. Aguardando aprovação do Torre de Controle."
+                                            )
+                                            st.rerun()
 
                                         except Exception as e:
                                             st.error(f"Erro ao processar solicitação: {e}")
